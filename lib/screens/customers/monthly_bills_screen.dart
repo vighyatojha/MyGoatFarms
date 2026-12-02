@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -11,7 +14,6 @@ import '../../services/monthly_bill_pdf_service.dart';
 import '../../services/monthly_billing_service.dart';
 import '../../services/monthly_statement_engine.dart';
 import '../../services/payment_reminder_service.dart';
-import '../../services/whatsapp_share_service.dart';
 import '../../utils/billing_ledger.dart';
 import '../../utils/pdf_download.dart';
 import 'edit_statement_screen.dart';
@@ -711,7 +713,11 @@ class _MonthlyBillsScreenState
   }
 
   /// Text sent together with the PDF (shown as the PDF's caption).
-  String _buildWhatsAppBillMessage(MonthlyBill bill, String farmName) {
+  String _buildWhatsAppBillMessage(
+      MonthlyBill bill,
+      String farmName, {
+        String? pdfUrl,
+      }) {
     final reminders = PaymentReminderService.instance;
     final from = farmName.trim().isEmpty ? '' : ' from ${farmName.trim()}';
     final name = widget.customerName.trim();
@@ -743,9 +749,34 @@ class _MonthlyBillsScreenState
       lines.add('Thank you for your cooperation.');
     }
 
+    if (pdfUrl != null && pdfUrl.isNotEmpty) {
+      lines.add('');
+      lines.add('Your bill (PDF):');
+      lines.add(pdfUrl);
+    }
+
     return lines.join('\n');
   }
 
+  /// Uploads the bill PDF and returns a download link the customer can open.
+  Future<String> _uploadBillPdf(MonthlyBill bill, Uint8List bytes) async {
+    final safeNumber = bill.billNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final path = 'billPdfs/${widget.farmId}/'
+        '${safeNumber}_${DateTime.now().millisecondsSinceEpoch}.pdf';
+
+    final ref = FirebaseStorage.instance.ref(path);
+
+    await ref
+        .putData(bytes, SettableMetadata(contentType: 'application/pdf'))
+        .timeout(const Duration(seconds: 90));
+
+    return ref.getDownloadURL();
+  }
+
+  /// Opens the customer's WhatsApp chat (wa.me/<number>) with the full bill
+  /// message AND the bill PDF link already typed in. One tap on WhatsApp's
+  /// Send button sends both together. Works for any number, saved in the
+  /// phone's contacts or not.
   Future<void> _whatsAppBill(MonthlyBill bill) async {
     if (_whatsAppBillIds.contains(bill.id)) return;
 
@@ -767,36 +798,50 @@ class _MonthlyBillsScreenState
       }
 
       final settings = await _loadBillSettings();
-      final bytes = await _pdfService.generatePdf(bill, settings);
 
-      final caption = _buildWhatsAppBillMessage(bill, settings.businessName);
+      String? pdfUrl;
+      String? uploadProblem;
 
-      final result = await WhatsAppShareService.instance.sharePdfToNumber(
-        bytes: bytes,
-        fileName: 'Bill_${bill.billNumber}.pdf',
-        mobile: mobile,
-        caption: caption,
-      );
+      try {
+        final bytes = await _pdfService.generatePdf(bill, settings);
+        pdfUrl = await _uploadBillPdf(bill, bytes);
+      } on FirebaseException catch (e) {
+        uploadProblem = e.code;
+      } catch (e) {
+        uploadProblem = e.toString();
+      }
 
       if (!mounted) return;
 
-      switch (result) {
-        case WhatsAppShareResult.opened:
-          return;
-        case WhatsAppShareResult.invalidNumber:
-          _showError('The saved mobile number is not valid.');
-          return;
-        case WhatsAppShareResult.notInstalled:
-          _showError('WhatsApp is not installed. Opening the share menu.');
-        case WhatsAppShareResult.unavailable:
-          break;
+      if (pdfUrl == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not attach the PDF link ($uploadProblem). '
+                  'Sending the message only.',
+            ),
+          ),
+        );
       }
 
-      await _pdfService.share(bill, settings);
+      final message = _buildWhatsAppBillMessage(
+        bill,
+        settings.businessName,
+        pdfUrl: pdfUrl,
+      );
+
+      final opened = await PaymentReminderService.instance.openWhatsApp(
+        mobile: mobile,
+        message: message,
+      );
+
+      if (!opened && mounted) {
+        _showError("Couldn't open WhatsApp. Check the mobile number.");
+      }
     } catch (e) {
       if (!mounted) return;
 
-      _showError('Unable to send bill on WhatsApp.\n$e');
+      _showError('Unable to open WhatsApp.\n$e');
     } finally {
       if (mounted) {
         setState(() {
@@ -1155,148 +1200,129 @@ class _MonthlyBillsScreenState
                   final isWhatsApp =
                   _whatsAppBillIds.contains(bill.id);
 
-                  return Row(
+                  const whatsAppGreen = Color(0xFF25D366);
+
+                  Widget spinner(Color color) => SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: color,
+                    ),
+                  );
+
+                  final shape = RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  );
+                  const minSize = Size.fromHeight(46);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: isViewing
-                              ? null
-                              : () {
-                            _viewBill(bill);
-                          },
-                          icon: isViewing
-                              ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child:
-                            CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppColors
-                                  .primaryGreen,
-                            ),
-                          )
-                              : const Icon(
-                            Icons.visibility_outlined,
-                            size: 18,
-                          ),
-                          label: Text(
-                            isViewing
-                                ? 'Opening…'
-                                : 'View Bill',
-                          ),
-                          style:
-                          OutlinedButton.styleFrom(
-                            foregroundColor:
-                            AppColors
-                                .primaryGreen,
-                            side: const BorderSide(
-                              color:
-                              AppColors
-                                  .primaryGreen,
-                            ),
-                            shape:
-                            RoundedRectangleBorder(
-                              borderRadius:
-                              BorderRadius.circular(
-                                11,
+                      // Row 1: look at the bill / save it.
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed:
+                              isViewing ? null : () => _viewBill(bill),
+                              icon: isViewing
+                                  ? spinner(AppColors.primaryGreen)
+                                  : const Icon(
+                                Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                isViewing ? 'Opening…' : 'View Bill',
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: minSize,
+                                foregroundColor: AppColors.primaryGreen,
+                                side: const BorderSide(
+                                  color: AppColors.primaryGreen,
+                                ),
+                                shape: shape,
                               ),
                             ),
                           ),
-                        ),
-                      ),
-
-                      const SizedBox(width: 8),
-
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: isDownloading
-                              ? null
-                              : () {
-                            _downloadBill(bill);
-                          },
-                          icon: isDownloading
-                              ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child:
-                            CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppColors
-                                  .textDark,
-                            ),
-                          )
-                              : const Icon(
-                            Icons.download_outlined,
-                            size: 18,
-                          ),
-                          label: Text(
-                            isDownloading
-                                ? 'Saving…'
-                                : 'Download',
-                          ),
-                          style:
-                          OutlinedButton.styleFrom(
-                            foregroundColor:
-                            AppColors.textDark,
-                            side: BorderSide(
-                              color: Colors.grey.shade300,
-                            ),
-                            shape:
-                            RoundedRectangleBorder(
-                              borderRadius:
-                              BorderRadius.circular(
-                                11,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: isDownloading
+                                  ? null
+                                  : () => _downloadBill(bill),
+                              icon: isDownloading
+                                  ? spinner(AppColors.primaryGreen)
+                                  : const Icon(
+                                Icons.download_outlined,
+                                size: 18,
+                              ),
+                              label: Text(
+                                isDownloading ? 'Saving…' : 'Download',
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: minSize,
+                                foregroundColor: AppColors.primaryGreen,
+                                side: const BorderSide(
+                                  color: AppColors.primaryGreen,
+                                ),
+                                shape: shape,
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
 
-                      const SizedBox(width: 8),
+                      const SizedBox(height: 10),
 
-                      IconButton(
-                        tooltip: 'Share bill',
-                        onPressed: isSharing
-                            ? null
-                            : () {
-                          _shareBill(bill);
-                        },
-                        icon: isSharing
-                            ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child:
-                          CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors
-                                .primaryGreen,
+                      // Row 2: send it to the customer.
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: isWhatsApp
+                                  ? null
+                                  : () => _whatsAppBill(bill),
+                              icon: isWhatsApp
+                                  ? spinner(Colors.white)
+                                  : const Icon(
+                                Icons.chat_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                isWhatsApp
+                                    ? 'Preparing…'
+                                    : 'Send on WhatsApp',
+                              ),
+                              style: FilledButton.styleFrom(
+                                minimumSize: minSize,
+                                backgroundColor: whatsAppGreen,
+                                foregroundColor: Colors.white,
+                                shape: shape,
+                              ),
+                            ),
                           ),
-                        )
-                            : const Icon(
-                          Icons.share_outlined,
-                        ),
-                        color:
-                        AppColors.primaryGreen,
-                      ),
-
-                      IconButton(
-                        tooltip: 'Send PDF on WhatsApp',
-                        onPressed: isWhatsApp
-                            ? null
-                            : () {
-                          _whatsAppBill(bill);
-                        },
-                        icon: isWhatsApp
-                            ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Color(0xFF25D366),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            onPressed:
+                            isSharing ? null : () => _shareBill(bill),
+                            icon: isSharing
+                                ? spinner(AppColors.textDark)
+                                : const Icon(
+                              Icons.share_outlined,
+                              size: 18,
+                            ),
+                            label: Text(isSharing ? 'Wait…' : 'Share'),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 46),
+                              foregroundColor: AppColors.textDark,
+                              side: BorderSide(
+                                color: Colors.grey.shade300,
+                              ),
+                              shape: shape,
+                            ),
                           ),
-                        )
-                            : const Icon(Icons.chat_rounded),
-                        color: const Color(0xFF25D366),
+                        ],
                       ),
                     ],
                   );
