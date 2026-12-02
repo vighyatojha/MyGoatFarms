@@ -94,27 +94,6 @@ class _LoginScreenState extends State<LoginScreen> {
           );
           return;
         }
-
-        // Owners must verify their email. Partners are skipped on purpose
-        // (their accounts are created by the owner).
-        if (farm.authUid == fresh.uid && !fresh.emailVerified) {
-          try {
-            await fresh.sendEmailVerification();
-          } catch (_) {}
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(
-              builder: (_) => EmailVerificationScreen(
-                user: fresh,
-                farmName: farm.farmName,
-                ownerName: farm.ownerName,
-                mobileNumber: farm.mobileNumber,
-                email: farm.email,
-              ),
-            ),
-                (route) => false,
-          );
-          return;
-        }
       }
 
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);

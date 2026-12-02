@@ -55,6 +55,17 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+        <!-- Lets the app hand a generated bill PDF to WhatsApp. -->
+        <provider
+            android:name=".WhatsAppFileProvider"
+            android:authorities="${applicationId}.whatsappfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/whatsapp_file_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

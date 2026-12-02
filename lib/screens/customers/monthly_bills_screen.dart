@@ -10,6 +10,8 @@ import '../../services/firestore_service.dart';
 import '../../services/monthly_bill_pdf_service.dart';
 import '../../services/monthly_billing_service.dart';
 import '../../services/monthly_statement_engine.dart';
+import '../../services/payment_reminder_service.dart';
+import '../../services/whatsapp_share_service.dart';
 import '../../utils/billing_ledger.dart';
 import '../../utils/pdf_download.dart';
 import 'edit_statement_screen.dart';
@@ -98,6 +100,7 @@ class _MonthlyBillsScreenState
   final Set<String> _deletingBillIds = {};
   final Set<String> _downloadingBillIds = {};
   final Set<String> _sharingBillIds = {};
+  final Set<String> _whatsAppBillIds = {};
 
   /// Cached after the first PDF action so View/Share/Download don't each
   /// re-fetch the farm document — cleared to `null` if a fetch fails so
@@ -687,6 +690,123 @@ class _MonthlyBillsScreenState
   }
 
   // ========================================================================
+  // SEND BILL PDF ON WHATSAPP (direct to the customer's saved number)
+  // ========================================================================
+  //
+  // Opens the customer's own WhatsApp chat with this bill's PDF already
+  // attached; the owner just taps WhatsApp's Send button. Android only —
+  // anywhere else (or if WhatsApp can't be opened) it falls back to the
+  // normal share sheet.
+
+  Future<String> _customerMobile() async {
+    final snapshot = await _customerReference.get();
+    final data = snapshot.data() ?? {};
+
+    for (final key in const ['mobileNumber', 'mobile', 'phone']) {
+      final value = (data[key] ?? '').toString().trim();
+      if (value.isNotEmpty) return value;
+    }
+
+    return '';
+  }
+
+  /// Text sent together with the PDF (shown as the PDF's caption).
+  String _buildWhatsAppBillMessage(MonthlyBill bill, String farmName) {
+    final reminders = PaymentReminderService.instance;
+    final from = farmName.trim().isEmpty ? '' : ' from ${farmName.trim()}';
+    final name = widget.customerName.trim();
+
+    final lines = <String>[
+      'Assalamualaikum $name,',
+      '',
+      'Your ${bill.monthYear} Palai bill$from is ready.',
+      '',
+      'Bill No: ${bill.billNumber}',
+      'Total payable: ${reminders.formatAmount(bill.totalDue)}',
+    ];
+
+    if (bill.isPaid) {
+      lines.add('Status: Paid in full');
+      lines.add('');
+      lines.add('Thank you for your payment.');
+    } else {
+      if (bill.amountPaid > 0) {
+        lines.add('Paid so far: ${reminders.formatAmount(bill.amountPaid)}');
+      }
+      lines.add(
+        'Remaining: ${reminders.formatAmount(bill.remainingAmount)}',
+      );
+      lines.add('');
+      lines.add('Kindly clear the remaining amount at your earliest.');
+      lines.add('If you have already paid, please ignore this message.');
+      lines.add('');
+      lines.add('Thank you for your cooperation.');
+    }
+
+    return lines.join('\n');
+  }
+
+  Future<void> _whatsAppBill(MonthlyBill bill) async {
+    if (_whatsAppBillIds.contains(bill.id)) return;
+
+    setState(() {
+      _whatsAppBillIds.add(bill.id);
+    });
+
+    try {
+      final mobile = await _customerMobile();
+
+      if (!mounted) return;
+
+      if (PaymentReminderService.instance.normalizePhone(mobile) == null) {
+        _showError(
+          'No valid mobile number saved for ${widget.customerName}. '
+              'Add it in the customer profile first.',
+        );
+        return;
+      }
+
+      final settings = await _loadBillSettings();
+      final bytes = await _pdfService.generatePdf(bill, settings);
+
+      final caption = _buildWhatsAppBillMessage(bill, settings.businessName);
+
+      final result = await WhatsAppShareService.instance.sharePdfToNumber(
+        bytes: bytes,
+        fileName: 'Bill_${bill.billNumber}.pdf',
+        mobile: mobile,
+        caption: caption,
+      );
+
+      if (!mounted) return;
+
+      switch (result) {
+        case WhatsAppShareResult.opened:
+          return;
+        case WhatsAppShareResult.invalidNumber:
+          _showError('The saved mobile number is not valid.');
+          return;
+        case WhatsAppShareResult.notInstalled:
+          _showError('WhatsApp is not installed. Opening the share menu.');
+        case WhatsAppShareResult.unavailable:
+          break;
+      }
+
+      await _pdfService.share(bill, settings);
+    } catch (e) {
+      if (!mounted) return;
+
+      _showError('Unable to send bill on WhatsApp.\n$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _whatsAppBillIds.remove(bill.id);
+        });
+      }
+    }
+  }
+
+  // ========================================================================
   // NUMBER PARSER
   // ========================================================================
 
@@ -1032,6 +1152,8 @@ class _MonthlyBillsScreenState
                   _downloadingBillIds.contains(bill.id);
                   final isSharing =
                   _sharingBillIds.contains(bill.id);
+                  final isWhatsApp =
+                  _whatsAppBillIds.contains(bill.id);
 
                   return Row(
                     children: [
@@ -1155,6 +1277,26 @@ class _MonthlyBillsScreenState
                         ),
                         color:
                         AppColors.primaryGreen,
+                      ),
+
+                      IconButton(
+                        tooltip: 'Send PDF on WhatsApp',
+                        onPressed: isWhatsApp
+                            ? null
+                            : () {
+                          _whatsAppBill(bill);
+                        },
+                        icon: isWhatsApp
+                            ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF25D366),
+                          ),
+                        )
+                            : const Icon(Icons.chat_rounded),
+                        color: const Color(0xFF25D366),
                       ),
                     ],
                   );

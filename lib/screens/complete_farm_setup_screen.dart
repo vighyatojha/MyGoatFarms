@@ -8,7 +8,6 @@ import '../app_theme.dart';
 import '../services/firestore_service.dart';
 import 'farm_approval_pending_screen.dart';
 import 'login_screen.dart';
-import 'register_screen.dart';
 
 /// Shown after login when the account exists in Firebase Auth but has no
 /// farm (registration was interrupted before the farm was created).
@@ -67,30 +66,6 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
       )
           .timeout(FirestoreService.timeout);
       if (!mounted) return;
-
-      await user.reload();
-      final fresh = FirebaseAuth.instance.currentUser ?? user;
-      if (!mounted) return;
-
-      if (!fresh.emailVerified) {
-        try {
-          await fresh.sendEmailVerification();
-        } catch (_) {}
-        if (!mounted) return;
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => EmailVerificationScreen(
-              user: fresh,
-              farmName: farm!.farmName,
-              ownerName: farm.ownerName,
-              mobileNumber: farm.mobileNumber,
-              email: farm.email,
-            ),
-          ),
-              (route) => false,
-        );
-        return;
-      }
 
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(
