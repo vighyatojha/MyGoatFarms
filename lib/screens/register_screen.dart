@@ -156,6 +156,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       await user.updateDisplayName(ownerName);
 
+      // Create the farm NOW, not after the email is verified. The farm
+      // has no `status`, so it is 'Pending' and the admin still has to
+      // approve it. Creating it here means the farm exists even if the
+      // user verifies in the browser and never comes back to this screen.
+      // If it fails, remove the half-made Auth account so the user can
+      // simply register again with the same email.
+      try {
+        await firestore
+            .createFarm(
+          authUid: user.uid,
+          farmName: farmName,
+          ownerName: ownerName,
+          mobileNumber: mobileNumber,
+          email: email,
+        )
+            .timeout(FirestoreService.timeout);
+      } catch (_) {
+        try {
+          await user.delete();
+        } catch (_) {}
+        rethrow;
+      }
+
       await user.sendEmailVerification();
 
       if (!mounted) return;
@@ -878,15 +901,18 @@ class _EmailVerificationScreenState
     final firestore = FirestoreService.instance;
 
     try {
-      final farm = await firestore
-          .createFarm(
-        authUid: user.uid,
-        farmName: widget.farmName,
-        ownerName: widget.ownerName,
-        mobileNumber: widget.mobileNumber,
-        email: widget.email,
-      )
-          .timeout(FirestoreService.timeout);
+      // The farm is normally created at sign-up now. Only create it here
+      // if it is missing (e.g. an account started on an older app version).
+      final farm = await firestore.getFarmByAuthUid(user.uid) ??
+          await firestore
+              .createFarm(
+            authUid: user.uid,
+            farmName: widget.farmName,
+            ownerName: widget.ownerName,
+            mobileNumber: widget.mobileNumber,
+            email: widget.email,
+          )
+              .timeout(FirestoreService.timeout);
 
       if (!mounted) return;
 

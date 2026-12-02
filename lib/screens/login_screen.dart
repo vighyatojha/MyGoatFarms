@@ -7,6 +7,7 @@ import 'package:animate_do/animate_do.dart';
 
 import '../app_theme.dart';
 import '../services/firestore_service.dart';
+import 'complete_farm_setup_screen.dart';
 import 'register_screen.dart';
 
 /// Login screen for farm owners and partners. Signs in with email +
@@ -64,6 +65,58 @@ class _LoginScreenState extends State<LoginScreen> {
           .timeout(FirestoreService.timeout);
 
       if (!mounted) return;
+
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        await user.reload();
+        final fresh = FirebaseAuth.instance.currentUser ?? user;
+
+        final farm = await firestore
+            .getFarmForUser(fresh.uid)
+            .timeout(FirestoreService.timeout);
+        if (!mounted) return;
+
+        if (farm == null) {
+          final err = firestore.lastFarmResolutionError ?? '';
+          if (err.startsWith('getFarmByAuthUid:') ||
+              err.startsWith('getPartnerByAuthUid:')) {
+            // The lookup itself failed (network/rules) — don't treat it
+            // as "no farm", or we could create a duplicate farm.
+            await FirebaseAuth.instance.signOut();
+            _showSnack('Could not check your account. Check your connection and try again.');
+            return;
+          }
+          // Account exists but its farm was never created (registration
+          // was interrupted). Let the user finish setup.
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const CompleteFarmSetupScreen()),
+                (route) => false,
+          );
+          return;
+        }
+
+        // Owners must verify their email. Partners are skipped on purpose
+        // (their accounts are created by the owner).
+        if (farm.authUid == fresh.uid && !fresh.emailVerified) {
+          try {
+            await fresh.sendEmailVerification();
+          } catch (_) {}
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => EmailVerificationScreen(
+                user: fresh,
+                farmName: farm.farmName,
+                ownerName: farm.ownerName,
+                mobileNumber: farm.mobileNumber,
+                email: farm.email,
+              ),
+            ),
+                (route) => false,
+          );
+          return;
+        }
+      }
+
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
     } on TimeoutException {
       _showSnack('This is taking too long. Check your connection and try again.');
