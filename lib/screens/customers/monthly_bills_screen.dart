@@ -1,7 +1,4 @@
-import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +11,7 @@ import '../../services/monthly_bill_pdf_service.dart';
 import '../../services/monthly_billing_service.dart';
 import '../../services/monthly_statement_engine.dart';
 import '../../services/payment_reminder_service.dart';
+import '../../services/whatsapp_share_service.dart';
 import '../../utils/billing_ledger.dart';
 import '../../utils/pdf_download.dart';
 import 'edit_statement_screen.dart';
@@ -695,10 +693,14 @@ class _MonthlyBillsScreenState
   // SEND BILL PDF ON WHATSAPP (direct to the customer's saved number)
   // ========================================================================
   //
-  // Opens the customer's own WhatsApp chat with this bill's PDF already
-  // attached; the owner just taps WhatsApp's Send button. Android only —
-  // anywhere else (or if WhatsApp can't be opened) it falls back to the
-  // normal share sheet.
+  // Tapping "Send on WhatsApp" takes the mobile number saved on the
+  // customer and opens THEIR chat. No Firebase Storage / paid plan needed.
+  //
+  //   1. Android: the chat opens with the PDF file itself attached
+  //      (WhatsApp / WhatsApp Business, see MainActivity.kt). The owner
+  //      only taps WhatsApp's Send button.
+  //   2. iPhone / web / if way 1 fails: the normal share sheet opens with
+  //      the PDF, and the owner picks WhatsApp and the customer's chat.
 
   Future<String> _customerMobile() async {
     final snapshot = await _customerReference.get();
@@ -715,9 +717,8 @@ class _MonthlyBillsScreenState
   /// Text sent together with the PDF (shown as the PDF's caption).
   String _buildWhatsAppBillMessage(
       MonthlyBill bill,
-      String farmName, {
-        String? pdfUrl,
-      }) {
+      String farmName,
+      ) {
     final reminders = PaymentReminderService.instance;
     final from = farmName.trim().isEmpty ? '' : ' from ${farmName.trim()}';
     final name = widget.customerName.trim();
@@ -749,34 +750,11 @@ class _MonthlyBillsScreenState
       lines.add('Thank you for your cooperation.');
     }
 
-    if (pdfUrl != null && pdfUrl.isNotEmpty) {
-      lines.add('');
-      lines.add('Your bill (PDF):');
-      lines.add(pdfUrl);
-    }
-
     return lines.join('\n');
   }
 
-  /// Uploads the bill PDF and returns a download link the customer can open.
-  Future<String> _uploadBillPdf(MonthlyBill bill, Uint8List bytes) async {
-    final safeNumber = bill.billNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    final path = 'billPdfs/${widget.farmId}/'
-        '${safeNumber}_${DateTime.now().millisecondsSinceEpoch}.pdf';
-
-    final ref = FirebaseStorage.instance.ref(path);
-
-    await ref
-        .putData(bytes, SettableMetadata(contentType: 'application/pdf'))
-        .timeout(const Duration(seconds: 90));
-
-    return ref.getDownloadURL();
-  }
-
-  /// Opens the customer's WhatsApp chat (wa.me/<number>) with the full bill
-  /// message AND the bill PDF link already typed in. One tap on WhatsApp's
-  /// Send button sends both together. Works for any number, saved in the
-  /// phone's contacts or not.
+  /// Opens the customer's WhatsApp chat with this bill's PDF attached.
+  /// See the notes above for the order in which the ways are tried.
   Future<void> _whatsAppBill(MonthlyBill bill) async {
     if (_whatsAppBillIds.contains(bill.id)) return;
 
@@ -798,50 +776,41 @@ class _MonthlyBillsScreenState
       }
 
       final settings = await _loadBillSettings();
-
-      String? pdfUrl;
-      String? uploadProblem;
-
-      try {
-        final bytes = await _pdfService.generatePdf(bill, settings);
-        pdfUrl = await _uploadBillPdf(bill, bytes);
-      } on FirebaseException catch (e) {
-        uploadProblem = e.code;
-      } catch (e) {
-        uploadProblem = e.toString();
-      }
+      final bytes = await _pdfService.generatePdf(bill, settings);
 
       if (!mounted) return;
 
-      if (pdfUrl == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Could not attach the PDF link ($uploadProblem). '
-                  'Sending the message only.',
-            ),
-          ),
-        );
-      }
-
-      final message = _buildWhatsAppBillMessage(
-        bill,
-        settings.businessName,
-        pdfUrl: pdfUrl,
-      );
-
-      final opened = await PaymentReminderService.instance.openWhatsApp(
+      // ---- Way 1: customer's chat with the PDF attached (Android) --------
+      final result = await WhatsAppShareService.instance.sharePdfToNumber(
+        bytes: bytes,
+        fileName: 'Bill_${bill.billNumber}.pdf',
         mobile: mobile,
-        message: message,
+        caption: _buildWhatsAppBillMessage(bill, settings.businessName),
+        label: widget.customerName.trim(),
       );
 
-      if (!opened && mounted) {
-        _showError("Couldn't open WhatsApp. Check the mobile number.");
+      if (!mounted) return;
+
+      switch (result) {
+        case WhatsAppShareResult.opened:
+          return;
+
+        case WhatsAppShareResult.invalidNumber:
+          _showError('The saved mobile number is not valid.');
+          return;
+
+        case WhatsAppShareResult.notInstalled:
+          _showError('WhatsApp is not installed. Opening the share menu.');
+        case WhatsAppShareResult.unavailable:
+          break;
       }
+
+      // ---- Way 2: normal share sheet with the PDF -------------------------
+      await _pdfService.share(bill, settings);
     } catch (e) {
       if (!mounted) return;
 
-      _showError('Unable to open WhatsApp.\n$e');
+      _showError('Unable to send bill on WhatsApp.\n$e');
     } finally {
       if (mounted) {
         setState(() {

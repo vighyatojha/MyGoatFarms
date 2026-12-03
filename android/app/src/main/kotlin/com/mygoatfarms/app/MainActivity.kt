@@ -1,7 +1,11 @@
 package com.mygoatfarms.app
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,8 +30,12 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Opens the WhatsApp chat of [phone] with the PDF at [path] already
-     * attached. The user only taps WhatsApp's Send button.
+     * Opens WhatsApp with the PDF at [path] for the customer [phone].
+     *
+     * WhatsApp opens that customer's chat directly when it accepts the
+     * "jid" hint. When it doesn't (it then shows its own contact list),
+     * the customer's number is already copied to the clipboard and shown
+     * in a pop-up over WhatsApp, so it can be pasted into the search bar.
      *
      * [phone] is digits only with country code (e.g. 919876543210).
      * Tries WhatsApp first, then WhatsApp Business.
@@ -38,6 +46,7 @@ class MainActivity : FlutterActivity() {
         val path = call.argument<String>("path")
         val phone = call.argument<String>("phone")
         val caption = call.argument<String>("caption") ?: ""
+        val label = call.argument<String>("label") ?: ""
 
         if (path.isNullOrEmpty() || phone.isNullOrEmpty()) {
             result.error("bad_args", "path and phone are required", null)
@@ -65,6 +74,7 @@ class MainActivity : FlutterActivity() {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri("bill", uri)
                 if (caption.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, caption)
                 // Makes WhatsApp open this number's chat directly.
                 putExtra("jid", "$phone@s.whatsapp.net")
@@ -73,7 +83,11 @@ class MainActivity : FlutterActivity() {
             }
 
             try {
+                // Copy the number first, so it is ready to paste into
+                // WhatsApp's search bar if its contact list opens.
+                copyNumber("+$phone")
                 startActivity(intent)
+                showNumberToast(label, phone)
                 result.success("opened")
                 return
             } catch (e: ActivityNotFoundException) {
@@ -82,5 +96,22 @@ class MainActivity : FlutterActivity() {
         }
 
         result.success("not_installed")
+    }
+
+    private fun copyNumber(number: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("customer number", number))
+        } catch (_: Exception) {
+        }
+    }
+
+    /** A toast stays visible on top of WhatsApp for a few seconds. */
+    private fun showNumberToast(label: String, phone: String) {
+        val who = if (label.isBlank()) "" else "$label\n"
+        val text = "${who}+$phone (copied)\nIf the chat list opens, paste it in the search bar."
+        runOnUiThread {
+            Toast.makeText(applicationContext, text, Toast.LENGTH_LONG).show()
+        }
     }
 }

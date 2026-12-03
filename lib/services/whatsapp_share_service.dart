@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -37,11 +38,13 @@ class WhatsAppShareService {
     required String fileName,
     required String mobile,
     String caption = '',
+    String label = '',
   }) async {
     final phone = PaymentReminderService.instance.normalizePhone(mobile);
     if (phone == null) return WhatsAppShareResult.invalidNumber;
 
-    if (!Platform.isAndroid) return WhatsAppShareResult.unavailable;
+    // dart:io's Platform throws on web, so check kIsWeb first.
+    if (kIsWeb || !Platform.isAndroid) return WhatsAppShareResult.unavailable;
 
     try {
       final tmp = await getTemporaryDirectory();
@@ -57,6 +60,7 @@ class WhatsAppShareService {
         'path': file.path,
         'phone': phone,
         'caption': caption,
+        'label': label,
       });
 
       return reply == 'not_installed'
