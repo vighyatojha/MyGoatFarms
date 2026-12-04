@@ -19,6 +19,7 @@ dependencies:
   cloud_firestore: ^5.4.4
   firebase_storage: ^12.3.4
   intl: ^0.19.0
+  sqflite: ^2.4.1
 
   # Notifications (Android-only for now — see
   # lib/services/notification_service.dart). Everything is on-device:

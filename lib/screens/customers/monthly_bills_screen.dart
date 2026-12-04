@@ -776,7 +776,7 @@ class _MonthlyBillsScreenState
       }
 
       final settings = await _loadBillSettings();
-      final bytes = await _pdfService.generatePdf(bill, settings);
+      final bytes = await _pdfService.pdfBytes(bill, settings);
 
       if (!mounted) return;
 

@@ -8,6 +8,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../utils/pdf_download.dart';
+import 'local_bill_store.dart';
 import '../models/bill_settings_model.dart';
 import '../models/monthly_bill_model.dart';
 
@@ -229,12 +230,27 @@ class MonthlyBillPdfService {
     }
   }
 
+  /// The PDF of [bill]: the copy saved on this phone when there is a valid
+  /// one, otherwise a freshly built PDF that is then saved for next time.
+  /// See [LocalBillStore] for how a saved copy is checked.
+  Future<Uint8List> pdfBytes(
+      MonthlyBill bill,
+      BillSettings settings,
+      ) async {
+    final saved = await LocalBillStore.instance.read(bill, settings);
+    if (saved != null) return saved;
+
+    final bytes = await generatePdf(bill, settings);
+    await LocalBillStore.instance.save(bill, settings, bytes);
+    return bytes;
+  }
+
   /// Opens the system PDF preview.
   Future<void> preview(
       MonthlyBill bill,
       BillSettings settings,
       ) async {
-    final bytes = await generatePdf(bill, settings);
+    final bytes = await pdfBytes(bill, settings);
 
     await Printing.layoutPdf(
       onLayout: (_) async {
@@ -251,7 +267,7 @@ class MonthlyBillPdfService {
       MonthlyBill bill,
       BillSettings settings,
       ) async {
-    final bytes = await generatePdf(bill, settings);
+    final bytes = await pdfBytes(bill, settings);
 
     await Printing.sharePdf(
       bytes: bytes,
@@ -265,7 +281,7 @@ class MonthlyBillPdfService {
       MonthlyBill bill,
       BillSettings settings,
       ) async {
-    final bytes = await generatePdf(bill, settings);
+    final bytes = await pdfBytes(bill, settings);
     return savePdfAs(bytes, _safeFileName(bill));
   }
 
@@ -277,7 +293,7 @@ class MonthlyBillPdfService {
       MonthlyBill bill,
       BillSettings settings,
       ) async {
-    final bytes = await generatePdf(bill, settings);
+    final bytes = await pdfBytes(bill, settings);
 
     final directory =
     await getApplicationDocumentsDirectory();

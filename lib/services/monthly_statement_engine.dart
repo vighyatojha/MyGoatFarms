@@ -384,15 +384,47 @@ class MonthlyStatementEngine {
   }) async {
     final target = targetKey ?? targetPeriodKey();
 
-    final customersSnap = await _customers(farmId).get().timeout(_timeout);
-    final billsSnap = await _bills(farmId)
-        .where('type', isEqualTo: 'monthly')
-        .get()
-        .timeout(_timeout);
+    final List<DocumentSnapshot<Map<String, dynamic>>> customerDocs;
+    final List<QueryDocumentSnapshot<Map<String, dynamic>>> billDocs;
+
+    if (onlyCustomerIds != null) {
+      // ---- FAST PATH: only the requested customers -----------------------
+      final ids = onlyCustomerIds.toSet().toList();
+      if (ids.isEmpty) return <CustomerBillingPlan>[];
+
+      final customerSnaps = await Future.wait(
+        ids.map((id) => _customers(farmId).doc(id).get()),
+      ).timeout(_timeout);
+
+      // Same as before: a customer that no longer exists simply gets no plan.
+      customerDocs = customerSnaps.where((s) => s.exists).toList();
+
+      // Equality on customerId only (same shape getMonthlyBills() already
+      // uses), so no new Firestore index is needed. 'monthly' is filtered
+      // below, exactly as the old query did.
+      final billSnaps = await Future.wait(
+        customerDocs.map(
+              (c) => _bills(farmId).where('customerId', isEqualTo: c.id).get(),
+        ),
+      ).timeout(_timeout);
+
+      billDocs = [for (final s in billSnaps) ...s.docs];
+    } else {
+      // ---- FULL PATH: whole farm (Generate Bills button) -- unchanged -----
+      final customersSnap = await _customers(farmId).get().timeout(_timeout);
+      final billsSnap = await _bills(farmId)
+          .where('type', isEqualTo: 'monthly')
+          .get()
+          .timeout(_timeout);
+
+      customerDocs = customersSnap.docs;
+      billDocs = billsSnap.docs;
+    }
 
     final lastByCustomer = <String, String>{};
-    for (final doc in billsSnap.docs) {
+    for (final doc in billDocs) {
       final bill = _QueryBill(doc.data());
+      if (bill.type != 'monthly') continue; // fast path reads all types
       if (bill.isVoid) continue;
       final key = bill.periodKey;
       if (key == null) continue;
@@ -403,11 +435,8 @@ class MonthlyStatementEngine {
     }
 
     final plans = <CustomerBillingPlan>[];
-    for (final doc in customersSnap.docs) {
-      if (onlyCustomerIds != null && !onlyCustomerIds.contains(doc.id)) {
-        continue;
-      }
-      final data = doc.data();
+    for (final doc in customerDocs) {
+      final data = doc.data() ?? <String, dynamic>{};
       final last = _maxKey(
         lastByCustomer[doc.id],
         data['lastBilledPeriod']?.toString(),
@@ -432,6 +461,49 @@ class MonthlyStatementEngine {
       ),
     );
     return plans;
+  }
+
+  // ===========================================================================
+  // TEMPORARY: delete this whole method after verifying planRun().
+  // Reads the whole farm once, so run it once (after quota reset / on Blaze).
+  // ===========================================================================
+  Future<void> debugComparePlanRun(
+      String farmId,
+      List<String> customerIds,
+      ) async {
+    final target = targetPeriodKey();
+
+    final oldAll = await planRun(farmId: farmId, targetKey: target); // full scan
+    final oldPlans = {
+      for (final p in oldAll)
+        if (customerIds.contains(p.customerId)) p.customerId: p,
+    };
+
+    final newList = await planRun(
+      farmId: farmId,
+      targetKey: target,
+      onlyCustomerIds: customerIds,
+    );
+    final newPlans = {for (final p in newList) p.customerId: p};
+
+    var mismatches = 0;
+    for (final id in {...oldPlans.keys, ...newPlans.keys}) {
+      final o = oldPlans[id];
+      final n = newPlans[id];
+      final same = o != null &&
+          n != null &&
+          o.customerName == n.customerName &&
+          o.lastBilledKey == n.lastBilledKey &&
+          o.periods.join(',') == n.periods.join(',');
+      if (!same) {
+        mismatches++;
+        // ignore: avoid_print
+        print('PLAN MISMATCH $id\n  old: ${o?.lastBilledKey} ${o?.periods}'
+            '\n  new: ${n?.lastBilledKey} ${n?.periods}');
+      }
+    }
+    // ignore: avoid_print
+    print('planRun compare: ${oldPlans.length} customers, $mismatches mismatches');
   }
 
   // =========================================================================
