@@ -24,10 +24,15 @@ class GoatWeightPoint {
   final double weight;
   final String source;
 
+  /// True only for the goat's arrival / check-in weight, so the PDF can
+  /// find it explicitly instead of assuming it is the oldest point.
+  final bool isArrival;
+
   const GoatWeightPoint({
     required this.date,
     required this.weight,
     required this.source,
+    this.isArrival = false,
   });
 }
 
@@ -1016,42 +1021,70 @@ class CustomerGoatsProgressReportPdfService {
     final chain = List<GoatWeightPoint>.from(entry.weightChain)
       ..sort((a, b) => a.date.compareTo(b.date));
 
-    final arrival = chain.isNotEmpty ? chain.first : null;
+    // Find the arrival weight explicitly (never just "oldest point"), and
+    // ignore a 0 / missing arrival weight so it can't produce a bogus gain.
+    GoatWeightPoint? arrival;
+    for (final p in chain) {
+      if (p.isArrival) {
+        arrival = p;
+        break;
+      }
+    }
+    arrival ??= chain.isNotEmpty ? chain.first : null;
+    final double? arrivalWeight =
+    (arrival != null && arrival.weight > 0) ? arrival.weight : null;
+
     final current = entry.currentDate;
+    final double? currentWeight =
+    (entry.currentWeight != null && entry.currentWeight! > 0)
+        ? entry.currentWeight
+        : null;
 
     final rows = <pw.Widget>[
-      _statRow('Arrival', arrival != null ? '${arrival.weight.toStringAsFixed(1)} kg' : '-'),
+      _statRow(
+        'Arrival',
+        arrivalWeight != null ? '${arrivalWeight.toStringAsFixed(1)} kg' : '-',
+      ),
     ];
 
-    // Last 3 calendar months before the current one — skip any month
-    // with no weigh-in on record instead of showing a blank row.
+    // Last 3 calendar months before the current one — uses the latest
+    // weigh-in recorded in that month (report, weight update or health
+    // record). A month with nothing recorded is skipped, not left blank.
     for (int i = 3; i >= 1; i--) {
       final monthDate = DateTime(current.year, current.month - i);
       final monthPoints = chain
-          .where((p) => p.date.year == monthDate.year && p.date.month == monthDate.month)
+          .where((p) =>
+      !p.isArrival &&
+          p.weight > 0 &&
+          p.date.year == monthDate.year &&
+          p.date.month == monthDate.month)
           .toList()
         ..sort((a, b) => a.date.compareTo(b.date));
       if (monthPoints.isEmpty) continue;
 
-      final point = monthPoints.last; // latest weigh-in in that month
-      rows.add(_statRow(DateFormat('MMM').format(monthDate), '${point.weight.toStringAsFixed(1)} kg'));
+      final point = monthPoints.last;
+      rows.add(_statRow(
+        DateFormat('MMM').format(monthDate),
+        '${point.weight.toStringAsFixed(1)} kg',
+      ));
     }
 
-    // Current month — always shown, straight from the report's own
-    // captured weight.
+    // Current month — always the weight entered for THIS report.
     rows.add(_statRow(
       '${DateFormat('MMM').format(current)} (Current)',
-      entry.currentWeight != null ? '${entry.currentWeight!.toStringAsFixed(1)} kg' : '-',
+      currentWeight != null ? '${currentWeight.toStringAsFixed(1)} kg' : '-',
     ));
 
     // Overall Gain — Current vs Arrival.
-    final gain = (arrival != null && entry.currentWeight != null)
-        ? entry.currentWeight! - arrival.weight
+    final gain = (arrivalWeight != null && currentWeight != null)
+        ? currentWeight - arrivalWeight
         : null;
     rows.add(_statRow(
       'Gain',
       gain != null ? '${gain >= 0 ? '+' : ''}${gain.toStringAsFixed(1)} kg' : '-',
-      valueColor: gain == null ? PdfColors.grey800 : (gain >= 0 ? PdfColors.green700 : PdfColors.red700),
+      valueColor: gain == null
+          ? PdfColors.grey800
+          : (gain >= 0 ? PdfColors.green700 : PdfColors.red700),
     ));
 
     return rows;
@@ -1134,7 +1167,7 @@ class CustomerGoatsProgressReportPdfService {
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
-          pw.Expanded(flex: 5, child: pw.Text(label, maxLines: 2, style: const pw.TextStyle(fontSize: 5.6, color: PdfColors.grey700))),
+          pw.Expanded(flex: 5, child: pw.Text(label, maxLines: 2, style: const pw.TextStyle(fontSize: 6.6, color: PdfColors.grey700))),
           pw.SizedBox(width: 2),
           pw.Expanded(
             flex: 5,
@@ -1142,7 +1175,7 @@ class CustomerGoatsProgressReportPdfService {
               value.isEmpty ? '-' : value,
               maxLines: 2,
               textAlign: pw.TextAlign.right,
-              style: pw.TextStyle(fontSize: 5.6, fontWeight: pw.FontWeight.bold, color: valueColor),
+              style: pw.TextStyle(fontSize: 6.6, fontWeight: pw.FontWeight.bold, color: valueColor),
             ),
           ),
         ],

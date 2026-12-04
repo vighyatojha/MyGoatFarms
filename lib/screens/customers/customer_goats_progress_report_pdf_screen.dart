@@ -265,6 +265,23 @@ class _CustomerGoatsProgressReportScreenState
         goat.id,
       )
           .first,
+      // Weights recorded from Photos & Growth ("weight update") and from
+      // Health records — without these, a weight updated there never
+      // reached this report.
+      FirestoreService.instance
+          .monthlyPhotosStream(
+        widget.farmId,
+        widget.customer.id,
+        goat.id,
+      )
+          .first,
+      FirestoreService.instance
+          .healthRecordsStream(
+        widget.farmId,
+        widget.customer.id,
+        goat.id,
+      )
+          .first,
     ]);
 
     final latestReport = results[0] as GoatReport?;
@@ -274,14 +291,23 @@ class _CustomerGoatsProgressReportScreenState
     final latestHairTrimmingDate = results[4] as DateTime?;
     final allReports = results[5] as List<GoatReport>;
 
-    final weightChain = _buildWeightChain(goat, allReports);
+    final photos = results[6] as List<MonthlyPhoto>;
+    final healthRecords = results[7] as List<HealthRecordEntry>;
+
+    final weightChain =
+    _buildWeightChain(goat, allReports, photos, healthRecords);
+
+    // The newest weight actually on record (any source) — used for the
+    // "Last weight" label and to pre-fill the new-weight box, instead of
+    // only looking at the last generated report.
+    final lastKnownWeight = _latestKnownWeight(goat, weightChain);
 
     if (latestReport != null && latestReport.images.isNotEmpty) {
       return _PreviousInfo(
         bytes: latestReport.images.first.bytes,
         label: 'From Previous Report',
         date: latestReport.generatedAt,
-        weight: latestReport.endWeight ?? goat.weightAtCheckIn,
+        weight: lastKnownWeight,
         latestHealthRecord: latestHealth,
         weightChain: weightChain,
         latestVaccinationDate: latestVaccinationDate,
@@ -294,7 +320,7 @@ class _CustomerGoatsProgressReportScreenState
       bytes: goat.beforeImage ?? Uint8List(0),
       label: 'Check-In Photo',
       date: goat.billingStartDate,
-      weight: goat.weightAtCheckIn,
+      weight: lastKnownWeight,
       latestHealthRecord: latestHealth,
       weightChain: weightChain,
       latestVaccinationDate: latestVaccinationDate,
@@ -306,24 +332,74 @@ class _CustomerGoatsProgressReportScreenState
   List<GoatWeightPoint> _buildWeightChain(
       PalaiGoat goat,
       List<GoatReport> reports,
+      List<MonthlyPhoto> photos,
+      List<HealthRecordEntry> healthRecords,
       ) {
     final points = <GoatWeightPoint>[
       GoatWeightPoint(
         date: goat.farmArrivalDate ?? goat.checkInDate,
         weight: goat.weightAtCheckIn,
         source: 'Arrival',
+        isArrival: true,
       ),
       for (final report in reports)
-        if (report.endWeight != null)
+        if (report.endWeight != null && report.endWeight! > 0)
           GoatWeightPoint(
             date: report.generatedAt,
             weight: report.endWeight!,
             source: report.notes.isNotEmpty ? report.notes : 'Report',
           ),
+      for (final photo in photos)
+        if (photo.weightKg != null && photo.weightKg! > 0)
+          GoatWeightPoint(
+            date: photo.capturedAt,
+            weight: photo.weightKg!,
+            source: 'Weight update',
+          ),
+      for (final record in healthRecords)
+        if (record.weight > 0)
+          GoatWeightPoint(
+            date: record.recordedAt,
+            weight: record.weight,
+            source: 'Health record',
+          ),
     ];
 
     points.sort((a, b) => a.date.compareTo(b.date));
-    return points;
+
+    // Generating a report also writes a health record + a monthly photo
+    // with the same weight a few seconds apart. Collapse those duplicates
+    // (same weight, within 24h) so each weigh-in is only counted once.
+    final deduped = <GoatWeightPoint>[];
+    for (final p in points) {
+      if (deduped.isNotEmpty) {
+        final last = deduped.last;
+        final sameWeight = (last.weight - p.weight).abs() < 0.001;
+        final closeInTime =
+            p.date.difference(last.date).abs() < const Duration(hours: 24);
+        if (!p.isArrival && !last.isArrival && sameWeight && closeInTime) {
+          continue;
+        }
+      }
+      deduped.add(p);
+    }
+
+    return deduped;
+  }
+
+  /// Newest weigh-in on record (ignoring the arrival point). Falls back to
+  /// the goat's live current weight, then its arrival weight. Null when
+  /// nothing positive is recorded, so the input box starts empty instead
+  /// of showing "0.0".
+  double? _latestKnownWeight(PalaiGoat goat, List<GoatWeightPoint> chain) {
+    for (int i = chain.length - 1; i >= 0; i--) {
+      if (!chain[i].isArrival && chain[i].weight > 0) return chain[i].weight;
+    }
+
+    final current = goat.currentWeight;
+    if (current != null && current > 0) return current;
+
+    return goat.weightAtCheckIn > 0 ? goat.weightAtCheckIn : null;
   }
 
   Future<void> _continueToCapture() async {
@@ -415,7 +491,7 @@ class _CustomerGoatsProgressReportScreenState
     final controller = _weightControllers[goatId];
     if (controller == null) return null;
 
-    return double.tryParse(controller.text.trim());
+    return double.tryParse(controller.text.trim().replaceAll(',', '.'));
   }
 
   bool get _allPhotosCaptured => _selectedGoats.every(
