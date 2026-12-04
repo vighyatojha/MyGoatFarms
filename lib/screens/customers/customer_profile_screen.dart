@@ -1314,12 +1314,15 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     final healthColor = _healthColor(goat.healthStatus);
     final showActions = showCheckout && !goat.isCheckedOut;
 
-    Future<void> openProfile() async {
+    // [tabIndex] is the goat profile tab to land on: 0 = Overview,
+    // 1 = Photos (where weight is updated), 7 = Progress.
+    Future<void> openProfile({int tabIndex = 0}) async {
       await Navigator.of(context).push(
         fastRoute(
           GoatProfileScreen(
             farmId: widget.farmId,
             goat: goat,
+            initialTabIndex: tabIndex,
           ),
         ),
       );
@@ -1598,7 +1601,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       ),
                       const SizedBox(width: 5),
                       OutlinedButton(
-                        onPressed: openProfile,
+                        onPressed: () => openProfile(tabIndex: 1),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.textDark,
                           side: const BorderSide(color: AppColors.divider),
@@ -1610,7 +1613,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                           ),
                         ),
                         child: const Text(
-                          'Daily Log',
+                          'Update Weight',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,

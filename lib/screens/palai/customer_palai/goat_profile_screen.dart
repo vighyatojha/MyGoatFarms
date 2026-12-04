@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -6,6 +8,7 @@ import '../../../app_theme.dart';
 import '../../../goat_icons.dart';
 import '../../../models/palai_models.dart';
 import '../../../services/firestore_service.dart';
+import '../../../services/goat_weight_service.dart';
 import '../../../services/health_reminder_scheduler.dart';
 import '../../../widgets/fast_route.dart';
 import '../../customers/record_customer_goat_death_screen.dart';
@@ -89,6 +92,10 @@ class _GoatProfileScreenState extends State<GoatProfileScreen>
   /// screen and re-navigate from the goat list.
   late PalaiGoat _goat;
 
+  /// Live listener on the goat document, so the header (Current / Gain)
+  /// and every tab refresh as soon as the weight is updated anywhere.
+  StreamSubscription<PalaiGoat?>? _goatSub;
+
   static const _tabs = [
     ('Overview', Icons.dashboard_outlined),
     ('Photos', Icons.photo_library_outlined),
@@ -113,6 +120,14 @@ class _GoatProfileScreenState extends State<GoatProfileScreen>
       vsync: this,
       initialIndex: widget.initialTabIndex.clamp(0, _tabs.length - 1),
     );
+    _goatSub = GoatWeightService.instance
+        .goatStream(widget.farmId, widget.goat.customerId, widget.goat.id)
+        .listen((live) {
+      if (!mounted || live == null) return;
+      setState(() => _goat = live);
+    }, onError: (Object e) {
+      debugPrint('GoatProfileScreen: goat stream error: $e');
+    });
     _loadCustomerName();
     _ensureFarmReminders();
   }
@@ -213,6 +228,7 @@ class _GoatProfileScreenState extends State<GoatProfileScreen>
 
   @override
   void dispose() {
+    _goatSub?.cancel();
     _tabController.dispose();
     super.dispose();
   }

@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../app_theme.dart';
 import '../../../models/palai_models.dart';
 import '../../../services/firestore_service.dart';
+import '../../../services/goat_weight_service.dart';
 import '../../../services/image_service.dart';
 
 class _TimelineEntry {
@@ -65,6 +66,10 @@ class GoatPhotosGrowthTab extends StatefulWidget {
 
 class _GoatPhotosGrowthTabState extends State<GoatPhotosGrowthTab> {
   late Stream<List<MonthlyPhoto>> _stream;
+
+  /// Latest photos seen by the stream; used to recompute the goat's
+  /// current weight after a delete.
+  List<MonthlyPhoto> _latestPhotos = const [];
 
   @override
   void initState() {
@@ -131,6 +136,7 @@ class _GoatPhotosGrowthTabState extends State<GoatPhotosGrowthTab> {
       if (confirmed != true || !mounted) return;
 
       final now = DateTime.now();
+      final enteredWeight = double.tryParse(weightController.text.trim());
       await FirestoreService.instance.addMonthlyPhoto(
         widget.farmId,
         widget.customerId,
@@ -140,10 +146,21 @@ class _GoatPhotosGrowthTabState extends State<GoatPhotosGrowthTab> {
           month: DateTime(now.year, now.month),
           image: picked.bytes,
           imageContentType: picked.contentType,
-          weightKg: double.tryParse(weightController.text.trim()),
+          weightKg: enteredWeight,
           capturedAt: now,
         ),
       );
+
+      // The new weigh-in is the newest one, so it becomes the goat's
+      // current weight (header, Overview, Progress and reports read it).
+      if (enteredWeight != null && !widget.goat.isCheckedOut) {
+        await GoatWeightService.instance.setCurrentWeight(
+          widget.farmId,
+          widget.customerId,
+          widget.goat.id,
+          enteredWeight,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -172,6 +189,17 @@ class _GoatPhotosGrowthTabState extends State<GoatPhotosGrowthTab> {
         widget.goat.id,
         photoId,
       );
+
+      // Current weight must not keep pointing at the deleted entry.
+      if (!widget.goat.isCheckedOut) {
+        await GoatWeightService.instance.refreshCurrentWeight(
+          widget.farmId,
+          widget.customerId,
+          widget.goat.id,
+          photos: _latestPhotos.where((p) => p.id != photoId).toList(),
+          arrivalWeight: widget.goat.weightAtCheckIn,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -191,6 +219,8 @@ class _GoatPhotosGrowthTabState extends State<GoatPhotosGrowthTab> {
 
         final photos = (snapshot.data ?? []).toList()
           ..sort((a, b) => a.capturedAt.compareTo(b.capturedAt));
+
+        _latestPhotos = photos;
 
         final goat = widget.goat;
 

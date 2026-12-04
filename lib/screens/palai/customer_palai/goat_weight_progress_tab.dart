@@ -16,18 +16,13 @@ class _WeighIn {
 }
 
 /// Weight & Progress tab — chains the goat's arrival weight together with
-/// every weight that was actually captured on a GENERATED REPORT for this
-/// goat (GoatReport.endWeight, dated by GoatReport.generatedAt), and
-/// computes Total Gain / Average Monthly Gain once here so the Monthly
-/// Report and Final Report can reuse the same numbers instead of
-/// recalculating them separately.
+/// every weight captured on a GENERATED REPORT (GoatReport.endWeight, dated
+/// by GoatReport.generatedAt) and every weight entered with a Photos &
+/// Growth update (MonthlyPhoto.weightKg, dated by MonthlyPhoto.capturedAt),
+/// and computes Total Gain / Gain (3 mo) / Average Monthly Gain from that
+/// one chain.
 ///
-/// FIX: this used to also pull in every raw HealthRecordEntry weigh-in
-/// and every MonthlyPhoto weigh-in, so the chain (and the gain figures
-/// derived from it) mixed in ad-hoc weight entries that were never part
-/// of an actual report. It now only looks at weights that are on a
-/// report — every entry here besides "Arrival" is a weight that a real,
-/// saved GoatReport recorded, on the date that report carries.
+/// Raw Health-record weigh-ins are still NOT part of the chain.
 class GoatWeightProgressTab extends StatefulWidget {
   final String farmId;
   final String customerId;
@@ -46,10 +41,15 @@ class GoatWeightProgressTab extends StatefulWidget {
 
 class _GoatWeightProgressTabState extends State<GoatWeightProgressTab> {
   List<GoatReport> _reports = [];
-  bool _loading = true;
+  List<MonthlyPhoto> _photos = [];
+  bool _reportsLoaded = false;
+  bool _photosLoaded = false;
   String? _error;
 
   StreamSubscription<List<GoatReport>>? _reportsSub;
+  StreamSubscription<List<MonthlyPhoto>>? _photosSub;
+
+  bool get _loading => !(_reportsLoaded && _photosLoaded);
 
   @override
   void initState() {
@@ -60,20 +60,34 @@ class _GoatWeightProgressTabState extends State<GoatWeightProgressTab> {
       if (!mounted) return;
       setState(() {
         _reports = reports;
-        _loading = false;
+        _reportsLoaded = true;
       });
-    }, onError: (e) {
+    }, onError: _onError);
+
+    _photosSub = FirestoreService.instance
+        .monthlyPhotosStream(widget.farmId, widget.customerId, widget.goat.id)
+        .listen((photos) {
       if (!mounted) return;
       setState(() {
-        _loading = false;
-        _error = 'Could not load weight history: $e';
+        _photos = photos;
+        _photosLoaded = true;
       });
+    }, onError: _onError);
+  }
+
+  void _onError(Object e) {
+    if (!mounted) return;
+    setState(() {
+      _reportsLoaded = true;
+      _photosLoaded = true;
+      _error = 'Could not load weight history: $e';
     });
   }
 
   @override
   void dispose() {
     _reportsSub?.cancel();
+    _photosSub?.cancel();
     super.dispose();
   }
 
@@ -89,6 +103,13 @@ class _GoatWeightProgressTabState extends State<GoatWeightProgressTab> {
       _WeighIn(date: goat.farmArrivalDate ?? goat.checkInDate, weight: goat.weightAtCheckIn, source: 'Arrival'),
       for (final r in _reports)
         if (r.endWeight != null) _WeighIn(date: r.generatedAt, weight: r.endWeight!, source: _reportSourceLabel(r)),
+      for (final p in _photos)
+        if (p.weightKg != null)
+          _WeighIn(
+            date: p.capturedAt,
+            weight: p.weightKg!,
+            source: 'Weight update · ${DateFormat('MMMM yyyy').format(p.month)}',
+          ),
     ];
     entries.sort((a, b) => a.date.compareTo(b.date));
     return entries;
@@ -163,7 +184,7 @@ class _GoatWeightProgressTabState extends State<GoatWeightProgressTab> {
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 4),
             child: Text(
-              'No reports generated yet — only the arrival weight is on record.',
+              'No weight updates or reports yet — only the arrival weight is on record.',
               style: AppTheme.body(size: 11.5, color: AppColors.textMuted),
             ),
           ),
