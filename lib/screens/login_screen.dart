@@ -230,7 +230,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Text('My Goat Farm',
+                    Text('My Goat Farms',
                         style: AppTheme.body(size: 13, color: Colors.white, weight: FontWeight.w600)),
                     const SizedBox(height: 8),
                     Text('Welcome back', style: AppTheme.heading(size: 24, color: Colors.white)),

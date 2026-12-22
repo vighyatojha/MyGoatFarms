@@ -135,6 +135,13 @@ class _StepSourceAndQuantityState extends State<StepSourceAndQuantity> {
                   value: _fromSupplier ? 'At Supplier' : 'At Farm',
                 ),
 
+              if (_fromSupplier &&
+                  (draft.isBooking || draft.isWaitForDelivery))
+                const WizardNote(
+                  'These goats stay reserved at the supplier and are handed '
+                      'over from there when the delivery is completed.',
+                ),
+
               if (_fromSupplier && lot.reservedSupplierQty > 0)
                 WizardNote(
                   '${lot.reservedSupplierQty} more at the supplier '

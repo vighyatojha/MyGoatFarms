@@ -22,6 +22,7 @@ import '../steps/step2_customer_lookup.dart';
 import '../steps/step4_sale_details.dart';
 import '../steps/step5_delivery_options.dart';
 import '../steps/step6_goat_photos.dart';
+import 'step_delivery_type.dart';
 import 'step_select_lot.dart';
 import 'step_source_and_quantity.dart';
 
@@ -29,21 +30,12 @@ import 'step_source_and_quantity.dart';
 /// goats are picked, a quantity is taken straight out of a Purchase Lot.
 ///
 /// Flow (goats at the farm or at the supplier alike):
-/// Select Lot -> Source & Quantity -> Customer -> Sale Details -> Delivery
-/// -> Goat Photos (photo, approximate age and weight of each goat, saved
-/// with the sale: shown on the Wait on Delivery / Booking & Holding goat
-/// list and in the customer's purchase history) -> save.
+/// Delivery Type -> Select Lot -> Source & Quantity -> Customer ->
+/// Sale Details -> Payment -> Goat Photos.
 ///
-/// Delivery is the same [Step5DeliveryOptions] the Sell Goat wizard uses,
-/// told (through the draft) that this is a lot sale:
-///  - every source gets Deliver Now, Booking / Holding and Wait for
-///    Delivery (held goats are reserved in the lot — at the farm or at the
-///    supplier — not sold, until the delivery is completed from the
-///    Booking / Wait for Delivery lists);
-///  - Transfer to Palai hands over to the lot's own Palai transfer
-///    (goats must be registered one by one). Goats still at the supplier
-///    are received at the farm first (Receive Lot). Transfer to Own Palai
-///    is not a sale; it is in Lot details.
+/// Transfer to Palai leaves after Select Lot for the lot's own Palai
+/// transfer wizard. Booking / Holding and Wait for Delivery only reserve
+/// the goats until the delivery is completed.
 class SellFromLotWizardScreen extends StatefulWidget {
   /// When given (e.g. from the "Lot Created" screen) the wizard skips Select
   /// Lot and opens on Source & Quantity for this lot.
@@ -57,16 +49,15 @@ class SellFromLotWizardScreen extends StatefulWidget {
 }
 
 class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
-  static const int _lotPage = 0;
-  static const int _sourcePage = 1;
-  static const int _customerPage = 2;
-  static const int _detailsPage = 3;
-  static const int _paymentPage = 4;
-  static const int _photosPage = 5;
+  static const int _typePage = 0;
+  static const int _lotPage = 1;
+  static const int _sourcePage = 2;
+  static const int _customerPage = 3;
+  static const int _detailsPage = 4;
+  static const int _paymentPage = 5;
+  static const int _photosPage = 6;
 
-  late final PageController _pageController = PageController(
-    initialPage: widget.initialLot == null ? _lotPage : _sourcePage,
-  );
+  final PageController _pageController = PageController();
 
   final GlobalKey<Step2CustomerLookupState> _customerKey =
   GlobalKey<Step2CustomerLookupState>();
@@ -86,19 +77,19 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
   /// on Step 2 — TradingService re-checks everything live at save time.
   TradingPurchase? _lot;
 
-  late int _currentStep =
-  widget.initialLot == null ? _lotPage : _sourcePage;
+  int _currentStep = _typePage;
   bool _moving = false;
   bool _saving = false;
 
-  /// Step 6 (Goat Photos): Deliver Now, Booking / Holding and Wait for
+  /// Goat Photos (last step): Deliver Now, Booking / Holding and Wait for
   /// Delivery.
   List<String> get _stepLabels => [
+    'Type',
     'Lot',
     'Quantity',
     'Customer',
     'Sale',
-    'Delivery',
+    'Payment',
     if (_draft.needsGoatPhotos) 'Photos',
   ];
 
@@ -140,6 +131,8 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
 
   String get _stepTitle {
     switch (_currentStep) {
+      case _typePage:
+        return 'Delivery Type';
       case _lotPage:
         return 'Select Lot';
       case _sourcePage:
@@ -149,7 +142,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
       case _detailsPage:
         return 'Sale Details';
       case _paymentPage:
-        return 'Delivery Options';
+        return 'Payment Details';
       case _photosPage:
         return 'Goat Photos';
       default:
@@ -157,8 +150,34 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
     }
   }
 
+  /// Step 1. Palai has its own wizard after the lot is known, so it never
+  /// goes through the quantity / customer / sale steps here.
+  Future<void> _selectType(String type) async {
+    if (_moving || _saving) return;
+
+    setState(() {
+      // Credit is chosen per option, never carried over from another.
+      if (_draft.deliveryType != type) _draft.onCredit = false;
+      _draft.deliveryType = type;
+    });
+
+    if (_lot == null) {
+      await _goToStep(_lotPage);
+    } else if (_draft.isPalaiTransfer) {
+      await _openPalaiTransfer();
+    } else {
+      await _goToStep(_sourcePage);
+    }
+  }
+
   Future<void> _selectLot(TradingPurchase lot) async {
     setState(() => _lot = lot);
+
+    if (_draft.isPalaiTransfer) {
+      await _openPalaiTransfer();
+      return;
+    }
+
     await _goToStep(_sourcePage);
   }
 
@@ -168,6 +187,10 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
     FocusScope.of(context).unfocus();
 
     switch (_currentStep) {
+      case _typePage:
+      // Advances when a card is tapped (_selectType).
+        return;
+
       case _lotPage:
       // Advancing here happens via the lot tile's onTap (_selectLot),
       // not this button — Select Lot has no Next of its own.
@@ -190,7 +213,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
 
       case _paymentPage:
         if (!(_deliveryKey.currentState?.validate() ?? false)) return;
-        // Step 6 records each goat's photo, age and weight before the
+        // The photo step records each goat's photo, age and weight before the
         // sale is saved.
         if (_draft.needsGoatPhotos) {
           await _goToStep(_photosPage);
@@ -526,7 +549,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
 
   Future<void> _goToStep(int step) async {
     if (_moving) return;
-    if (step < _lotPage || step >= _stepLabels.length) return;
+    if (step < _typePage || step >= _stepLabels.length) return;
 
     if (!_pageController.hasClients) {
       setState(() => _currentStep = step);
@@ -554,7 +577,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
 
     FocusScope.of(context).unfocus();
 
-    if (_currentStep == _lotPage) {
+    if (_currentStep == _typePage) {
       Navigator.of(context).pop();
       return;
     }
@@ -572,6 +595,12 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
     final lot = _lot;
 
     switch (index) {
+      case _typePage:
+        return StepDeliveryType(
+          selected: _draft.deliveryType,
+          onSelected: _selectType,
+        );
+
       case _lotPage:
         return StepSelectLot(
           farmId: _farmId!,
@@ -614,11 +643,8 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
         return Step5DeliveryOptions(
           key: _deliveryKey,
           draft: _draft,
-          onTransferToPalai: _openPalaiTransfer,
-          // Shows / hides Step 6 and switches Next <-> Confirm Lot Sale.
-          onDeliveryTypeChanged: (_) {
-            if (mounted) setState(() {});
-          },
+          // The type was already chosen on Step 1.
+          showTypeCards: false,
         );
 
       case _photosPage:
@@ -667,7 +693,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
           leading: IconButton(
             onPressed: (_moving || _saving) ? null : _back,
             icon: Icon(
-              _currentStep == _lotPage
+              _currentStep == _typePage
                   ? Icons.close_rounded
                   : Icons.arrow_back_rounded,
             ),
@@ -704,7 +730,7 @@ class _SellFromLotWizardScreenState extends State<SellFromLotWizardScreen> {
             ],
           ),
         ),
-        bottomNavigationBar: _currentStep == _lotPage ? null : _buildBottomBar(),
+        bottomNavigationBar: _currentStep <= _lotPage ? null : _buildBottomBar(),
       ),
     );
   }

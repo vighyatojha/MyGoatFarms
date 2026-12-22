@@ -70,9 +70,14 @@ class Step5DeliveryOptions extends StatefulWidget {
   /// hide Step 6 (Goat Photos — Deliver Now only).
   final ValueChanged<String>? onDeliveryTypeChanged;
 
+  /// False when the wizard already asked for the delivery type on an
+  /// earlier step: only the chosen type's form is shown.
+  final bool showTypeCards;
+
   const Step5DeliveryOptions({
     super.key,
     required this.draft,
+    this.showTypeCards = true,
     this.palaiOnly = false,
     this.onTransferToPalai,
     this.onDeliveryTypeChanged,
@@ -428,7 +433,7 @@ class Step5DeliveryOptionsState extends State<Step5DeliveryOptions> {
             'The customer keeps boarding ${_theGoats(draft)} here.',
             style: AppTheme.body(size: 12),
           ),
-        ] else ...[
+        ] else if (widget.showTypeCards) ...[
           Text(
             _isLot
                 ? 'How are these goats leaving?'

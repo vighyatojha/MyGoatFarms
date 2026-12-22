@@ -87,7 +87,7 @@ class SplashScreen extends StatelessWidget {
                 duration: const Duration(milliseconds: 400),
 
                 child: Text(
-                  'My Goat Farm',
+                  'My Goat Farms',
                   style: AppTheme.brand(
                     size: 32,
                   ),
