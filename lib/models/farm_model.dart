@@ -103,6 +103,7 @@ class FarmModel {
       billSettings: BillSettings.fromMap(
         data['billSettings'] as Map<String, dynamic>?,
         fallbackName: farmName.toString().trim().isNotEmpty ? farmName : 'My Goat Farms',
+        farmNameOverride: farmName.toString(),
         fallbackAddress: address,
         fallbackPhone: mobileNumber,
       ),

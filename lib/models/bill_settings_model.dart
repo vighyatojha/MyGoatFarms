@@ -68,6 +68,10 @@ class BillSettings {
         String fallbackAddress = '',
         String fallbackPhone = '',
         String fallbackEmail = '',
+        /// When non-empty, the bill's business name ALWAYS follows this
+        /// (the current farm name), so renaming the farm updates every
+        /// bill — even if an older, stale name is saved in billSettings.
+        String? farmNameOverride,
       }) {
     String pick(String? value, String fallback) =>
         (value != null && value.trim().isNotEmpty) ? value.trim() : fallback;
@@ -99,7 +103,10 @@ class BillSettings {
     final logoField = data?['billLogo'];
 
     return BillSettings(
-      businessName: pick(data?['businessName'] as String?, fallbackName),
+      businessName: (farmNameOverride != null &&
+          farmNameOverride.trim().isNotEmpty)
+          ? farmNameOverride.trim()
+          : pick(data?['businessName'] as String?, fallbackName),
       address: pick(data?['address'] as String?, fallbackAddress),
       phone: pick(data?['phone'] as String?, fallbackPhone),
       email: pick(data?['email'] as String?, fallbackEmail),

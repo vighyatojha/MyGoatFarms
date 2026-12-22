@@ -65,15 +65,38 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   StreamSubscription<FarmModel?>? _farmAccessSub;
   bool _farmAccessRedirected = false;
 
+  /// Statuses that must NOT see the app — they stay on the approval screen
+  /// until the admin makes the farm 'Active'.
+  static const Set<String> _lockedStatuses = {'Pending', 'Rejected', 'Blocked'};
+
+  /// Completes with the first farm status we hear: true = allowed in,
+  /// false = locked out (already redirected). Nothing in the app (tabs,
+  /// notifications, background jobs) starts before this is known.
+  final Completer<bool> _accessResult = Completer<bool>();
+  bool _accessChecked = false;
+  Timer? _accessTimeout;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    // Offline safety net only: an already-approved owner with no network
+    // must not be stuck on a spinner forever. Cached/offline data is all
+    // they can reach anyway; the live stream below re-locks the moment a
+    // non-Active status arrives.
+    _accessTimeout = Timer(const Duration(seconds: 8), () {
+      if (!mounted || _accessChecked) return;
+      setState(() => _accessChecked = true);
+      if (!_accessResult.isCompleted) _accessResult.complete(true);
+    });
+
     _initPushNotifications();
   }
 
   @override
   void dispose() {
+    _accessTimeout?.cancel();
     _farmAccessSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -106,13 +129,20 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
           (farm) {
         if (!mounted || farm == null || _farmAccessRedirected) return;
 
-        if (farm.status == 'Blocked') {
+        if (_lockedStatuses.contains(farm.status)) {
           _farmAccessRedirected = true;
+          if (!_accessResult.isCompleted) _accessResult.complete(false);
           Navigator.of(context).pushNamedAndRemoveUntil(
             '/pending-approval',
                 (route) => false,
           );
+          return;
         }
+
+        if (!_accessChecked) {
+          setState(() => _accessChecked = true);
+        }
+        if (!_accessResult.isCompleted) _accessResult.complete(true);
       },
       onError: (error) {
         debugPrint('Farm access status stream failed: $error');
@@ -131,6 +161,12 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     if (farmId == null || !mounted) return;
     setState(() => _farmId = farmId);
     _watchFarmAccess(farmId);
+
+    // Don't start notifications / background jobs for a farm that isn't
+    // approved yet.
+    final allowed = await _accessResult.future;
+    if (!allowed || !mounted) return;
+
     await NotificationService.instance.initForFarm(farmId);
 
     // Keeps notifications coming while the app is closed: refreshes the
@@ -310,6 +346,17 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // Hold the whole app back until the farm's status is confirmed, so a
+    // pending / rejected owner never sees (or can tap into) any screen.
+    if (!_accessChecked) {
+      return const Scaffold(
+        backgroundColor: AppColors.paleGreen,
+        body: Center(
+          child: CircularProgressIndicator(color: AppColors.primaryGreen),
+        ),
+      );
+    }
+
     return PopScope(
       canPop: false,
 

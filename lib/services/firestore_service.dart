@@ -3023,7 +3023,11 @@ class FirestoreService {
         String? address,
       }) async {
     final updates = <String, dynamic>{};
-    if (farmName != null && farmName.trim().isNotEmpty) updates['farmName'] = farmName.trim();
+    if (farmName != null && farmName.trim().isNotEmpty) {
+      updates['farmName'] = farmName.trim();
+      // Keep the saved bill header name in sync in the same write.
+      updates['billSettings.businessName'] = farmName.trim();
+    }
     if (ownerName != null && ownerName.trim().isNotEmpty) updates['ownerName'] = ownerName.trim();
     if (address != null) updates['address'] = address.trim();
     if (updates.isEmpty) return;

@@ -9,6 +9,7 @@ import '../app_theme.dart';
 import '../models/admin_contact_model.dart';
 import '../models/farm_model.dart';
 import '../services/firestore_service.dart';
+import 'register_screen.dart';
 
 /// Shown after a new farm owner verifies their email and their farm
 /// document is created, replacing the old direct jump to Home.
@@ -57,6 +58,7 @@ class _FarmApprovalPendingScreenState
   String? _resolveError;
   bool _resolving = true;
   bool _navigatedAway = false;
+  bool _verifyChecked = false;
 
   AdminContact _adminContact = AdminContact.fallback;
 
@@ -118,12 +120,48 @@ class _FarmApprovalPendingScreenState
           (farm) {
         if (!mounted) return;
         setState(() => _farm = farm);
+        if (farm != null) unawaited(_ensureEmailVerified(farm));
         _maybeLeaveScreen(farm);
       },
       // Losing the live connection shouldn't strand the owner with a
       // spinner forever — the last-known status (already on screen) just
       // stops updating until connectivity comes back.
       onError: (_) {},
+    );
+  }
+
+  /// A new owner who closed the app before verifying their email must
+  /// verify first; only then do they wait here for the admin. Runs once.
+  Future<void> _ensureEmailVerified(FarmModel farm) async {
+    if (_verifyChecked || _navigatedAway) return;
+    _verifyChecked = true;
+    if (farm.status != 'Pending') return;
+
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || user.uid != farm.authUid) return;
+
+    try {
+      await user.reload();
+    } catch (_) {
+      return;
+    }
+    final fresh = FirebaseAuth.instance.currentUser;
+    if (fresh == null || fresh.emailVerified || !mounted || _navigatedAway) {
+      return;
+    }
+
+    _navigatedAway = true;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => EmailVerificationScreen(
+          user: fresh,
+          farmName: farm.farmName,
+          ownerName: farm.ownerName,
+          mobileNumber: farm.mobileNumber,
+          email: farm.email,
+        ),
+      ),
+          (route) => false,
     );
   }
 

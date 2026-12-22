@@ -8,6 +8,7 @@ import 'package:animate_do/animate_do.dart';
 import '../app_theme.dart';
 import '../services/firestore_service.dart';
 import 'complete_farm_setup_screen.dart';
+import 'farm_approval_pending_screen.dart';
 import 'register_screen.dart';
 
 /// Login screen for farm owners and partners. Signs in with email +
@@ -90,6 +91,24 @@ class _LoginScreenState extends State<LoginScreen> {
           // was interrupted). Let the user finish setup.
           Navigator.of(context).pushAndRemoveUntil(
             MaterialPageRoute(builder: (_) => const CompleteFarmSetupScreen()),
+                (route) => false,
+          );
+          return;
+        }
+
+        // Not approved by the admin yet (or rejected / blocked): the
+        // approval screen is the ONLY place this user can go.
+        if (farm.status == 'Pending' ||
+            farm.status == 'Rejected' ||
+            farm.status == 'Blocked') {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(
+              builder: (_) => FarmApprovalPendingScreen(
+                farmId: farm.id,
+                farmName: farm.farmName,
+                ownerName: farm.ownerName,
+              ),
+            ),
                 (route) => false,
           );
           return;

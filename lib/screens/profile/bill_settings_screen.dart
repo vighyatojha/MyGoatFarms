@@ -439,9 +439,10 @@ class _BillSettingsScreenState extends State<BillSettingsScreen> {
                 children: [
                   _field(
                     _businessName,
-                    label: 'Business / Farm name',
-                    hint: 'e.g. Kamal\'s Farm',
+                    label: 'Business / Farm name (from Profile)',
+                    hint: 'Change the farm name from Edit Profile',
                     icon: Icons.storefront_outlined,
+                    readOnly: true,
                   ),
                   const SizedBox(height: 12),
                   _field(
@@ -892,9 +893,11 @@ class _BillSettingsScreenState extends State<BillSettingsScreen> {
         required IconData icon,
         TextInputType? keyboardType,
         int maxLines = 1,
+        bool readOnly = false,
       }) {
     return TextField(
       controller: controller,
+      readOnly: readOnly,
       keyboardType: keyboardType,
       maxLines: maxLines,
       decoration: InputDecoration(

@@ -179,6 +179,7 @@ class _MonthlyBillsScreenState
     var settings = BillSettings.fromMap(
       farmData['billSettings'] as Map<String, dynamic>?,
       fallbackName: (farmData['farmName'] ?? '').toString(),
+      farmNameOverride: (farmData['farmName'] ?? '').toString(),
       fallbackAddress: (farmData['address'] ?? '').toString(),
       fallbackPhone: (farmData['mobileNumber'] ?? '').toString(),
       fallbackEmail: (farmData['email'] ?? '').toString(),
