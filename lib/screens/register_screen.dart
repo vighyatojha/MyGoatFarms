@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
 import '../services/firestore_service.dart';
+import '../services/auth_routing.dart';
+import '../services/google_auth_service.dart';
+import '../widgets/auth_widgets.dart';
 import 'farm_approval_pending_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -25,8 +28,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
-  bool _obscurePassword = true;
-  bool _obscureConfirm = true;
   bool _isLoading = false;
   double _passwordStrength = 0;
 
@@ -105,14 +106,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   bool get _hasMinLength => _passwordController.text.length >= 8;
 
-  bool get _hasUppercase =>
-      RegExp(r'[A-Z]').hasMatch(_passwordController.text);
+  bool get _hasUppercase => RegExp(r'[A-Z]').hasMatch(_passwordController.text);
 
-  bool get _hasLowercase =>
-      RegExp(r'[a-z]').hasMatch(_passwordController.text);
+  bool get _hasLowercase => RegExp(r'[a-z]').hasMatch(_passwordController.text);
 
-  bool get _hasNumber =>
-      RegExp(r'[0-9]').hasMatch(_passwordController.text);
+  bool get _hasNumber => RegExp(r'[0-9]').hasMatch(_passwordController.text);
 
   bool get _hasSpecial =>
       RegExp(r'[!@#\$&*~%^()_\-+=\[\]{};:,.<>?/\\|]')
@@ -139,10 +137,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       final credential = await FirebaseAuth.instance
-          .createUserWithEmailAndPassword(
-        email: email,
-        password: password,
-      )
+          .createUserWithEmailAndPassword(email: email, password: password)
           .timeout(FirestoreService.timeout);
 
       final user = credential.user;
@@ -179,9 +174,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
         rethrow;
       }
 
-      await user.sendEmailVerification();
+      // The account and farm already exist here, so a mail failure must not
+      // report "registration failed". The next screen can resend it.
+      var mailSent = true;
+      try {
+        await user.sendEmailVerification();
+      } catch (_) {
+        mailSent = false;
+      }
 
       if (!mounted) return;
+      if (!mailSent) {
+        _showSnack(
+          'Account created, but the email was not sent. Tap Resend.',
+          isError: true,
+        );
+      }
 
       setState(() {
         _isLoading = false;
@@ -204,20 +212,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
         isError: true,
       );
     } on FirebaseAuthException catch (e) {
-      _showSnack(
-        _mapAuthError(e.code),
-        isError: true,
-      );
+      _showSnack(_mapAuthError(e.code), isError: true);
     } on FirebaseException catch (e) {
-      _showSnack(
-        firestore.describeError(e),
-        isError: true,
-      );
+      _showSnack(firestore.describeError(e), isError: true);
     } catch (_) {
-      _showSnack(
-        'Registration failed. Please try again.',
-        isError: true,
-      );
+      _showSnack('Registration failed. Please try again.', isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -252,10 +251,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
-  void _showSnack(
-      String message, {
-        bool isError = false,
-      }) {
+  void _showSnack(String message, {bool isError = false}) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context)
@@ -271,9 +267,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 color: Colors.white,
               ),
               const SizedBox(width: 10),
-              Expanded(
-                child: Text(message),
-              ),
+              Expanded(child: Text(message)),
             ],
           ),
           behavior: SnackBarBehavior.floating,
@@ -281,529 +275,270 @@ class _RegisterScreenState extends State<RegisterScreen> {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
-          backgroundColor:
-          isError ? AppColors.error : AppColors.darkGreen,
+          backgroundColor: isError ? AppColors.error : AppColors.darkGreen,
         ),
       );
   }
 
-  InputDecoration _inputDecoration({
-    required String hint,
-    required IconData icon,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      hintText: hint,
-      prefixIcon: Icon(
-        icon,
-        color: AppColors.primaryGreen,
-      ),
-      suffixIcon: suffixIcon,
-      filled: true,
-      fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 17,
-      ),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(22),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(22),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(22),
-        borderSide: BorderSide(
-          color: AppColors.primaryGreen.withValues(alpha: 0.45),
-          width: 1.4,
-        ),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(22),
-        borderSide: BorderSide(
-          color: AppColors.error.withValues(alpha: 0.55),
-          width: 1.2,
-        ),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(22),
-        borderSide: BorderSide(
-          color: AppColors.error.withValues(alpha: 0.75),
-          width: 1.4,
-        ),
-      ),
-      errorStyle: const TextStyle(
-        fontFamily: 'Baloo2',
-        fontSize: 11,
-        fontWeight: FontWeight.w500,
-      ),
-      hintStyle: TextStyle(
-        fontFamily: 'Baloo2',
-        fontSize: 15,
-        color: AppColors.textGrey.withValues(alpha: 0.75),
-      ),
-    );
+  Future<void> _google() async {
+    setState(() => _isLoading = true);
+    try {
+      if (await signInWithGoogle() && mounted) {
+        await routeSignedInUser(context, (m) => _showSnack(m, isError: true));
+      }
+    } catch (e) {
+      debugPrint('Google sign-up failed: $e');
+      _showSnack(googleErrorMessage(e), isError: true);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return AuthScaffold(
+      title: 'Set up your farm account',
+      subtitle: 'Register once to track goats, breeding, and daily milk logs.',
+      isSignIn: false,
+      onSwitch: _isLoading ? null : () => Navigator.pop(context),
+      child: Form(
+        key: _formKey,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GoogleSection(
+              label: 'Sign up with Google',
+              onPressed: _isLoading ? null : _google,
+            ),
+            AuthField(
+              capitalization: TextCapitalization.words,
+              label: 'Farm name',
+              hint: 'e.g. Green Valley Goat Dairy',
+              icon: Icons.storefront_outlined,
+              controller: _farmNameController,
+              validator: (value) {
+                final v = value?.trim() ?? '';
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF3FAF4),
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        bottom: false,
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.only(bottom: bottomInset + 30),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 30),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: AppColors.headerGradient,
-                  ),
-                  borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(40),
-                    bottomRight: Radius.circular(40),
-                  ),
+                if (v.isEmpty) {
+                  return 'Enter your farm name';
+                }
+
+                if (v.length < 2) {
+                  return 'Farm name is too short';
+                }
+
+                if (v.length > 50) {
+                  return 'Farm name must be under 50 characters';
+                }
+
+                return null;
+              },
+            ),
+            AuthField(
+              capitalization: TextCapitalization.words,
+              label: 'Owner name',
+              hint: 'e.g. Samuel Alvarez',
+              icon: Icons.person_outline,
+              controller: _ownerNameController,
+              autofill: AutofillHints.name,
+              validator: (value) {
+                final v = value?.trim() ?? '';
+
+                if (v.isEmpty) {
+                  return 'Enter owner name';
+                }
+
+                if (v.length < 2) {
+                  return 'Enter a valid owner name';
+                }
+
+                if (v.length > 50) {
+                  return 'Owner name must be under 50 characters';
+                }
+
+                if (!RegExp(r"^[a-zA-Z .'-]+$").hasMatch(v)) {
+                  return 'Use letters only';
+                }
+
+                return null;
+              },
+            ),
+            AuthField(
+              maxLength: 10,
+              label: 'Mobile number',
+              hint: '10-digit mobile number',
+              icon: Icons.phone_outlined,
+              controller: _mobileController,
+              autofill: AutofillHints.telephoneNumberNational,
+              digitsOnly: true,
+              keyboard: TextInputType.phone,
+              validator: (value) {
+                final v = value?.trim() ?? '';
+
+                if (v.isEmpty) {
+                  return 'Enter mobile number';
+                }
+
+                if (!RegExp(r'^[0-9]{10}$').hasMatch(v)) {
+                  return 'Enter a valid 10-digit number';
+                }
+
+                if (RegExp(r'^(\d)\1{9}$').hasMatch(v)) {
+                  return 'Enter a valid mobile number';
+                }
+
+                return null;
+              },
+            ),
+            AuthField(
+              label: 'Email address',
+              hint: 'owner@greenvalleyfarm.com',
+              icon: Icons.mail_outline,
+              controller: _emailController,
+              autofill: AutofillHints.email,
+              keyboard: TextInputType.emailAddress,
+              validator: (value) {
+                final v = value?.trim() ?? '';
+
+                if (v.isEmpty) {
+                  return 'Enter email address';
+                }
+
+                if (v.contains(' ')) {
+                  return 'Email cannot contain spaces';
+                }
+
+                final emailRegex = RegExp(
+                  r'^[a-zA-Z0-9.!#$%&"*+/=?^_`{|}~-]+@'
+                  r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}'
+                  r'[a-zA-Z0-9])?(?:\.[a-zA-Z0-9]'
+                  r'(?:[a-zA-Z0-9-]{0,61}'
+                  r'[a-zA-Z0-9])?)+$',
+                );
+
+                if (!emailRegex.hasMatch(v)) {
+                  return 'Enter a valid email address';
+                }
+
+                return null;
+              },
+            ),
+            AuthField(
+              label: 'Create password',
+              hint: 'At least 8 characters',
+              icon: Icons.lock_outline,
+              controller: _passwordController,
+              autofill: AutofillHints.newPassword,
+              password: true,
+              helper: 'Use 8+ characters with uppercase, lowercase, a number and a symbol.',
+              validator: (value) {
+                final v = value ?? '';
+
+                if (v.isEmpty) {
+                  return 'Create a password';
+                }
+
+                if (v.length < 8) {
+                  return 'Password must contain at least 8 characters';
+                }
+
+                if (!RegExp(r'[A-Z]').hasMatch(v)) {
+                  return 'Add at least one uppercase letter';
+                }
+
+                if (!RegExp(r'[a-z]').hasMatch(v)) {
+                  return 'Add at least one lowercase letter';
+                }
+
+                if (!RegExp(r'[0-9]').hasMatch(v)) {
+                  return 'Add at least one number';
+                }
+
+                if (!RegExp(r'[!@#\$&*~%^()_\-+=\[\]{};:,.<>?/\\|]')
+                    .hasMatch(v)) {
+                  return 'Add at least one special character';
+                }
+
+                return null;
+              },
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeInOutCubic,
+              child: _passwordController.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : Padding(
+                padding: const EdgeInsets.only(
+                  top: 12,
+                  left: 4,
+                  right: 4,
                 ),
-                child: Column(
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: IconButton(
-                        onPressed: _isLoading
-                            ? null
-                            : () => Navigator.pop(context),
-                        icon: const Icon(
-                          Icons.arrow_back_rounded,
-                          color: Colors.white,
-                          size: 28,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Container(
-                      width: 85,
-                      height: 85,
-                      padding: const EdgeInsets.all(1),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/icon/app_icon.png',
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'Create your farm account',
-                      textAlign: TextAlign.center,
-                      style: AppTheme.heading(
-                        size: 21,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      'Set up your farm and start managing everything in one place',
-                      textAlign: TextAlign.center,
-                      style: AppTheme.body(
-                        size: 12,
-                        color: Colors.white.withValues(alpha: 0.88),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 24, 22, 0),
-                child: Form(
-                  key: _formKey,
-                  autovalidateMode: AutovalidateMode.onUserInteraction,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _SectionTitle(
-                        title: 'Farm Details',
-                        subtitle: 'Tell us a little about your farm',
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _farmNameController,
-                        textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
-                        decoration: _inputDecoration(
-                          hint: 'Farm Name',
-                          icon: Icons.storefront_outlined,
-                        ),
-                        validator: (value) {
-                          final v = value?.trim() ?? '';
-
-                          if (v.isEmpty) {
-                            return 'Enter your farm name';
-                          }
-
-                          if (v.length < 2) {
-                            return 'Farm name is too short';
-                          }
-
-                          if (v.length > 50) {
-                            return 'Farm name must be under 50 characters';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _ownerNameController,
-                        textCapitalization: TextCapitalization.words,
-                        textInputAction: TextInputAction.next,
-                        decoration: _inputDecoration(
-                          hint: 'Owner Name',
-                          icon: Icons.person_outline_rounded,
-                        ),
-                        validator: (value) {
-                          final v = value?.trim() ?? '';
-
-                          if (v.isEmpty) {
-                            return 'Enter owner name';
-                          }
-
-                          if (v.length < 2) {
-                            return 'Enter a valid owner name';
-                          }
-
-                          if (v.length > 50) {
-                            return 'Owner name must be under 50 characters';
-                          }
-
-                          if (!RegExp(r"^[a-zA-Z .'-]+$").hasMatch(v)) {
-                            return 'Use letters only';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _mobileController,
-                        keyboardType: TextInputType.phone,
-                        textInputAction: TextInputAction.next,
-                        maxLength: 10,
-                        decoration: _inputDecoration(
-                          hint: 'Mobile Number',
-                          icon: Icons.phone_outlined,
-                        ).copyWith(
-                          counterText: '',
-                        ),
-                        validator: (value) {
-                          final v = value?.trim() ?? '';
-
-                          if (v.isEmpty) {
-                            return 'Enter mobile number';
-                          }
-
-                          if (!RegExp(r'^[0-9]{10}$').hasMatch(v)) {
-                            return 'Enter a valid 10-digit number';
-                          }
-
-                          if (RegExp(r'^(\d)\1{9}$').hasMatch(v)) {
-                            return 'Enter a valid mobile number';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _emailController,
-                        keyboardType: TextInputType.emailAddress,
-                        textInputAction: TextInputAction.next,
-                        autocorrect: false,
-                        decoration: _inputDecoration(
-                          hint: 'Email Address',
-                          icon: Icons.email_outlined,
-                        ),
-                        validator: (value) {
-                          final v = value?.trim() ?? '';
-
-                          if (v.isEmpty) {
-                            return 'Enter email address';
-                          }
-
-                          if (v.contains(' ')) {
-                            return 'Email cannot contain spaces';
-                          }
-
-                          final emailRegex = RegExp(
-                            r'^[a-zA-Z0-9.!#$%&"*+/=?^_`{|}~-]+@'
-                            r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}'
-                            r'[a-zA-Z0-9])?(?:\.[a-zA-Z0-9]'
-                            r'(?:[a-zA-Z0-9-]{0,61}'
-                            r'[a-zA-Z0-9])?)+$',
-                          );
-
-                          if (!emailRegex.hasMatch(v)) {
-                            return 'Enter a valid email address';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 26),
-                      _SectionTitle(
-                        title: 'Security',
-                        subtitle: 'Create a strong password for your account',
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        textInputAction: TextInputAction.next,
-                        decoration: _inputDecoration(
-                          hint: 'Create Password',
-                          icon: Icons.lock_outline_rounded,
-                          suffixIcon: IconButton(
-                            splashRadius: 22,
-                            onPressed: () {
-                              setState(() {
-                                _obscurePassword = !_obscurePassword;
-                              });
-                            },
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              color: AppColors.textGrey,
-                            ),
-                          ),
-                        ),
-                        validator: (value) {
-                          final v = value ?? '';
-
-                          if (v.isEmpty) {
-                            return 'Create a password';
-                          }
-
-                          if (v.length < 8) {
-                            return 'Password must contain at least 8 characters';
-                          }
-
-                          if (!RegExp(r'[A-Z]').hasMatch(v)) {
-                            return 'Add at least one uppercase letter';
-                          }
-
-                          if (!RegExp(r'[a-z]').hasMatch(v)) {
-                            return 'Add at least one lowercase letter';
-                          }
-
-                          if (!RegExp(r'[0-9]').hasMatch(v)) {
-                            return 'Add at least one number';
-                          }
-
-                          if (!RegExp(
-                            r'[!@#\$&*~%^()_\-+=\[\]{};:,.<>?/\\|]',
-                          ).hasMatch(v)) {
-                            return 'Add at least one special character';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 280),
-                        curve: Curves.easeInOutCubic,
-                        child: _passwordController.text.isEmpty
-                            ? const SizedBox.shrink()
-                            : Padding(
-                          padding: const EdgeInsets.only(
-                            top: 12,
-                            left: 4,
-                            right: 4,
-                          ),
-                          child: _PasswordStrength(
-                            strength: _passwordStrength,
-                            label: _strengthLabel(),
-                            color: _strengthColor(),
-                            hasMinLength: _hasMinLength,
-                            hasUppercase: _hasUppercase,
-                            hasLowercase: _hasLowercase,
-                            hasNumber: _hasNumber,
-                            hasSpecial: _hasSpecial,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextFormField(
-                        controller: _confirmPasswordController,
-                        obscureText: _obscureConfirm,
-                        textInputAction: TextInputAction.done,
-                        onFieldSubmitted: (_) {
-                          if (!_isLoading) {
-                            _register();
-                          }
-                        },
-                        decoration: _inputDecoration(
-                          hint: 'Confirm Password',
-                          icon: Icons.lock_outline_rounded,
-                          suffixIcon: IconButton(
-                            splashRadius: 22,
-                            onPressed: () {
-                              setState(() {
-                                _obscureConfirm = !_obscureConfirm;
-                              });
-                            },
-                            icon: Icon(
-                              _obscureConfirm
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              color: AppColors.textGrey,
-                            ),
-                          ),
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Confirm your password';
-                          }
-
-                          if (value != _passwordController.text) {
-                            return 'Passwords do not match';
-                          }
-
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 18),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryGreen.withValues(alpha: 0.07),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: AppColors.primaryGreen.withValues(alpha: 0.10),
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: AppColors.primaryGreen.withValues(alpha: 0.12),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.mark_email_read_outlined,
-                                size: 18,
-                                color: AppColors.primaryGreen,
-                              ),
-                            ),
-                            const SizedBox(width: 11),
-                            Expanded(
-                              child: Text(
-                                'After registration, we will send a verification link to your email. Verify it before your farm account is created.',
-                                style: AppTheme.body(
-                                  size: 11.5,
-                                  color: AppColors.darkGreen,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      SizedBox(
-                        height: 56,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _register,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primaryGreen,
-                            disabledBackgroundColor:
-                            AppColors.primaryGreen.withValues(alpha: 0.55),
-                            elevation: 2,
-                            shadowColor:
-                            AppColors.primaryGreen.withValues(alpha: 0.25),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(28),
-                            ),
-                          ),
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 220),
-                            child: _isLoading
-                                ? const SizedBox(
-                              key: ValueKey('loading'),
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2.5,
-                              ),
-                            )
-                                : Row(
-                              key: const ValueKey('register'),
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'Register Farm',
-                                  style: AppTheme.heading(
-                                    size: 16,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                const Icon(
-                                  Icons.arrow_forward_rounded,
-                                  color: Colors.white,
-                                  size: 20,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 22),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            'Already have an account? ',
-                            style: AppTheme.body(size: 13),
-                          ),
-                          GestureDetector(
-                            onTap: _isLoading
-                                ? null
-                                : () => Navigator.pop(context),
-                            child: Text(
-                              'Login',
-                              style: AppTheme.body(
-                                size: 13,
-                                color: AppColors.darkGreen,
-                                weight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                child: _PasswordStrength(
+                  strength: _passwordStrength,
+                  label: _strengthLabel(),
+                  color: _strengthColor(),
+                  hasMinLength: _hasMinLength,
+                  hasUppercase: _hasUppercase,
+                  hasLowercase: _hasLowercase,
+                  hasNumber: _hasNumber,
+                  hasSpecial: _hasSpecial,
                 ),
               ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 12),
+            AuthField(
+              onSubmitted: () {
+                if (!_isLoading) _register();
+              },
+              label: 'Confirm password',
+              hint: 'Re-enter your password',
+              icon: Icons.lock_outline,
+              controller: _confirmPasswordController,
+              password: true,
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Confirm your password';
+                }
+
+                if (value != _passwordController.text) {
+                  return 'Passwords do not match';
+                }
+
+                return null;
+              },
+            ),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFD9F8D3),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.mark_email_read_outlined,
+                    color: authGreen,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'We will send a verification link to your email before activating your farm account.',
+                      style: authText(13, FontWeight.w400, authGreen),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            AuthButton(
+              label: 'Register farm',
+              icon: Icons.arrow_forward,
+              loading: _isLoading,
+              onPressed: _register,
+            ),
+          ],
         ),
       ),
     );
@@ -831,8 +566,7 @@ class EmailVerificationScreen extends StatefulWidget {
       _EmailVerificationScreenState();
 }
 
-class _EmailVerificationScreenState
-    extends State<EmailVerificationScreen> {
+class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
   bool _isChecking = false;
   bool _isResending = false;
   int _resendSeconds = 0;
@@ -874,10 +608,7 @@ class _EmailVerificationScreenState
 
       await _createFarmData(user);
     } on FirebaseException catch (e) {
-      _showSnack(
-        FirestoreService.instance.describeError(e),
-        isError: true,
-      );
+      _showSnack(FirestoreService.instance.describeError(e), isError: true);
     } on TimeoutException {
       _showSnack(
         'The connection is taking too long. Please try again.',
@@ -903,16 +634,17 @@ class _EmailVerificationScreenState
     try {
       // The farm is normally created at sign-up now. Only create it here
       // if it is missing (e.g. an account started on an older app version).
-      final farm = await firestore.getFarmByAuthUid(user.uid) ??
-          await firestore
-              .createFarm(
-            authUid: user.uid,
-            farmName: widget.farmName,
-            ownerName: widget.ownerName,
-            mobileNumber: widget.mobileNumber,
-            email: widget.email,
-          )
-              .timeout(FirestoreService.timeout);
+      final farm =
+          await firestore.getFarmByAuthUid(user.uid) ??
+              await firestore
+                  .createFarm(
+                authUid: user.uid,
+                farmName: widget.farmName,
+                ownerName: widget.ownerName,
+                mobileNumber: widget.mobileNumber,
+                email: widget.email,
+              )
+                  .timeout(FirestoreService.timeout);
 
       if (!mounted) return;
 
@@ -936,10 +668,7 @@ class _EmailVerificationScreenState
         isError: true,
       );
     } on FirebaseException catch (e) {
-      _showSnack(
-        firestore.describeError(e),
-        isError: true,
-      );
+      _showSnack(firestore.describeError(e), isError: true);
     } catch (_) {
       _showSnack(
         'Your email is verified, but farm setup failed. Please try again.',
@@ -962,9 +691,7 @@ class _EmailVerificationScreenState
 
       _startResendTimer();
 
-      _showSnack(
-        'Verification email sent again.',
-      );
+      _showSnack('Verification email sent again.');
     } on FirebaseAuthException catch (e) {
       if (e.code == 'too-many-requests') {
         _showSnack(
@@ -972,16 +699,10 @@ class _EmailVerificationScreenState
           isError: true,
         );
       } else {
-        _showSnack(
-          'Unable to resend email. Please try again.',
-          isError: true,
-        );
+        _showSnack('Unable to resend email. Please try again.', isError: true);
       }
     } catch (_) {
-      _showSnack(
-        'Unable to resend email. Please try again.',
-        isError: true,
-      );
+      _showSnack('Unable to resend email. Please try again.', isError: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -998,33 +719,27 @@ class _EmailVerificationScreenState
       _resendSeconds = 30;
     });
 
-    _timer = Timer.periodic(
-      const Duration(seconds: 1),
-          (timer) {
-        if (!mounted) {
-          timer.cancel();
-          return;
-        }
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
 
-        if (_resendSeconds <= 1) {
-          timer.cancel();
+      if (_resendSeconds <= 1) {
+        timer.cancel();
 
-          setState(() {
-            _resendSeconds = 0;
-          });
-        } else {
-          setState(() {
-            _resendSeconds--;
-          });
-        }
-      },
-    );
+        setState(() {
+          _resendSeconds = 0;
+        });
+      } else {
+        setState(() {
+          _resendSeconds--;
+        });
+      }
+    });
   }
 
-  void _showSnack(
-      String message, {
-        bool isError = false,
-      }) {
+  void _showSnack(String message, {bool isError = false}) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context)
@@ -1040,9 +755,7 @@ class _EmailVerificationScreenState
                 color: Colors.white,
               ),
               const SizedBox(width: 10),
-              Expanded(
-                child: Text(message),
-              ),
+              Expanded(child: Text(message)),
             ],
           ),
           behavior: SnackBarBehavior.floating,
@@ -1050,8 +763,7 @@ class _EmailVerificationScreenState
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
-          backgroundColor:
-          isError ? AppColors.error : AppColors.darkGreen,
+          backgroundColor: isError ? AppColors.error : AppColors.darkGreen,
         ),
       );
   }
@@ -1059,7 +771,7 @@ class _EmailVerificationScreenState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF3FAF4),
+      backgroundColor: authBg,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -1075,7 +787,7 @@ class _EmailVerificationScreenState
                     shape: BoxShape.circle,
                     boxShadow: [
                       BoxShadow(
-                        color: AppColors.primaryGreen.withValues(alpha: 0.12),
+                        color: authGreen.withValues(alpha: 0.12),
                         blurRadius: 24,
                         offset: const Offset(0, 8),
                       ),
@@ -1083,7 +795,7 @@ class _EmailVerificationScreenState
                   ),
                   child: const Icon(
                     Icons.mark_email_unread_rounded,
-                    color: AppColors.primaryGreen,
+                    color: authGreen,
                     size: 44,
                   ),
                 ),
@@ -1091,19 +803,13 @@ class _EmailVerificationScreenState
                 Text(
                   'Verify your email',
                   textAlign: TextAlign.center,
-                  style: AppTheme.heading(
-                    size: 23,
-                    color: AppColors.darkGreen,
-                  ),
+                  style: AppTheme.heading(size: 23, color: AppColors.darkGreen),
                 ),
                 const SizedBox(height: 10),
                 Text(
                   'We sent a verification link to',
                   textAlign: TextAlign.center,
-                  style: AppTheme.body(
-                    size: 14,
-                    color: AppColors.textGrey,
-                  ),
+                  style: AppTheme.body(size: 14, color: AppColors.textGrey),
                 ),
                 const SizedBox(height: 5),
                 Text(
@@ -1161,9 +867,10 @@ class _EmailVerificationScreenState
                   child: ElevatedButton(
                     onPressed: _isChecking ? null : _checkVerification,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primaryGreen,
-                      disabledBackgroundColor:
-                      AppColors.primaryGreen.withValues(alpha: 0.55),
+                      backgroundColor: authGreen,
+                      disabledBackgroundColor: authGreen.withValues(
+                        alpha: 0.55,
+                      ),
                       elevation: 2,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(27),
@@ -1189,17 +896,14 @@ class _EmailVerificationScreenState
                 ),
                 const SizedBox(height: 14),
                 TextButton(
-                  onPressed:
-                  (_isResending || _resendSeconds > 0)
+                  onPressed: (_isResending || _resendSeconds > 0)
                       ? null
                       : _resendVerification,
                   child: _isResending
                       ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                    ),
+                    child: CircularProgressIndicator(strokeWidth: 2),
                   )
                       : Text(
                     _resendSeconds > 0
@@ -1227,10 +931,7 @@ class _EmailVerificationScreenState
                   },
                   child: Text(
                     'Use a different email',
-                    style: AppTheme.body(
-                      size: 12,
-                      color: AppColors.textGrey,
-                    ),
+                    style: AppTheme.body(size: 12, color: AppColors.textGrey),
                   ),
                 ),
               ],
@@ -1242,48 +943,11 @@ class _EmailVerificationScreenState
   }
 }
 
-class _SectionTitle extends StatelessWidget {
-  final String title;
-  final String subtitle;
-
-  const _SectionTitle({
-    required this.title,
-    required this.subtitle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: AppTheme.heading(
-            size: 16,
-            color: AppColors.darkGreen,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          subtitle,
-          style: AppTheme.body(
-            size: 11.5,
-            color: AppColors.textGrey,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 class _VerificationStep extends StatelessWidget {
   final String number;
   final String text;
 
-  const _VerificationStep({
-    required this.number,
-    required this.text,
-  });
+  const _VerificationStep({required this.number, required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -1293,7 +957,7 @@ class _VerificationStep extends StatelessWidget {
           width: 30,
           height: 30,
           decoration: BoxDecoration(
-            color: AppColors.primaryGreen.withValues(alpha: 0.10),
+            color: authGreen.withValues(alpha: 0.10),
             shape: BoxShape.circle,
           ),
           alignment: Alignment.center,
@@ -1310,10 +974,7 @@ class _VerificationStep extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            style: AppTheme.body(
-              size: 12,
-              color: AppColors.textGrey,
-            ),
+            style: AppTheme.body(size: 12, color: AppColors.textGrey),
           ),
         ),
       ],
@@ -1356,10 +1017,7 @@ class _PasswordStrength extends StatelessWidget {
                   height: 7,
                   color: const Color(0xFFE2E7E3),
                   child: TweenAnimationBuilder<double>(
-                    tween: Tween<double>(
-                      begin: 0,
-                      end: strength,
-                    ),
+                    tween: Tween<double>(begin: 0, end: strength),
                     duration: const Duration(milliseconds: 450),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, child) {
@@ -1401,26 +1059,11 @@ class _PasswordStrength extends StatelessWidget {
           spacing: 8,
           runSpacing: 7,
           children: [
-            _PasswordRule(
-              text: '8+ characters',
-              valid: hasMinLength,
-            ),
-            _PasswordRule(
-              text: 'Uppercase',
-              valid: hasUppercase,
-            ),
-            _PasswordRule(
-              text: 'Lowercase',
-              valid: hasLowercase,
-            ),
-            _PasswordRule(
-              text: 'Number',
-              valid: hasNumber,
-            ),
-            _PasswordRule(
-              text: 'Special character',
-              valid: hasSpecial,
-            ),
+            _PasswordRule(text: '8+ characters', valid: hasMinLength),
+            _PasswordRule(text: 'Uppercase', valid: hasUppercase),
+            _PasswordRule(text: 'Lowercase', valid: hasLowercase),
+            _PasswordRule(text: 'Number', valid: hasNumber),
+            _PasswordRule(text: 'Special character', valid: hasSpecial),
           ],
         ),
       ],
@@ -1432,20 +1075,14 @@ class _PasswordRule extends StatelessWidget {
   final String text;
   final bool valid;
 
-  const _PasswordRule({
-    required this.text,
-    required this.valid,
-  });
+  const _PasswordRule({required this.text, required this.valid});
 
   @override
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 5,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: valid
             ? AppColors.success.withValues(alpha: 0.10)
@@ -1458,9 +1095,7 @@ class _PasswordRule extends StatelessWidget {
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
             child: Icon(
-              valid
-                  ? Icons.check_circle_rounded
-                  : Icons.circle_outlined,
+              valid ? Icons.check_circle_rounded : Icons.circle_outlined,
               key: ValueKey(valid),
               size: 13,
               color: valid
@@ -1475,9 +1110,7 @@ class _PasswordRule extends StatelessWidget {
               fontFamily: 'Baloo2',
               fontSize: 10,
               fontWeight: FontWeight.w600,
-              color: valid
-                  ? AppColors.darkGreen
-                  : AppColors.textGrey,
+              color: valid ? AppColors.darkGreen : AppColors.textGrey,
             ),
           ),
         ],

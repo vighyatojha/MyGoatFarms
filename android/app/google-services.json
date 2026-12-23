@@ -12,7 +12,12 @@
           "package_name": "com.example.mygoatfarms"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "694889896033-trfqt87roomqtqku47qprug98cg61dh9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBgySo795nAnFphY8H7vXmdW7cUoT7UL-A"
@@ -20,7 +25,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "694889896033-trfqt87roomqtqku47qprug98cg61dh9.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "694889896033-kl0q936vegpbj7gr7niarrrb7o54ggt2.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.mygoatfarms"
+              }
+            }
+          ]
         }
       }
     },
@@ -31,7 +48,20 @@
           "package_name": "com.mygoatfarms.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "694889896033-vcsv50g3fa5m7phsjk16761j2u0qu9sv.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mygoatfarms.app",
+            "certificate_hash": "f3481486256e03037cd564e86cc12ca20916d333"
+          }
+        },
+        {
+          "client_id": "694889896033-trfqt87roomqtqku47qprug98cg61dh9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyBgySo795nAnFphY8H7vXmdW7cUoT7UL-A"
@@ -39,7 +69,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "694889896033-trfqt87roomqtqku47qprug98cg61dh9.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "694889896033-kl0q936vegpbj7gr7niarrrb7o54ggt2.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.mygoatfarms"
+              }
+            }
+          ]
         }
       }
     }

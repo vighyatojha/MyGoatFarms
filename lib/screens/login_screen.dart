@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
-import 'package:animate_do/animate_do.dart';
 
 import '../app_theme.dart';
 import '../services/firestore_service.dart';
-import 'complete_farm_setup_screen.dart';
-import 'farm_approval_pending_screen.dart';
+import '../services/auth_routing.dart';
+import '../services/google_auth_service.dart';
+import '../widgets/auth_widgets.dart';
 import 'register_screen.dart';
 
 /// Login screen for farm owners and partners. Signs in with email +
@@ -26,7 +26,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  bool _obscurePassword = true;
   bool _rememberMe = false;
   bool _isLoading = false;
 
@@ -52,6 +51,20 @@ class _LoginScreenState extends State<LoginScreen> {
     return null;
   }
 
+  Future<void> _google() async {
+    setState(() => _isLoading = true);
+    try {
+      if (await signInWithGoogle() && mounted) {
+        await routeSignedInUser(context, _showSnack);
+      }
+    } catch (e) {
+      debugPrint('Google sign-in failed: $e');
+      _showSnack(googleErrorMessage(e));
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isLoading = true);
@@ -67,57 +80,11 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        await user.reload();
-        final fresh = FirebaseAuth.instance.currentUser ?? user;
-
-        final farm = await firestore
-            .getFarmForUser(fresh.uid)
-            .timeout(FirestoreService.timeout);
-        if (!mounted) return;
-
-        if (farm == null) {
-          final err = firestore.lastFarmResolutionError ?? '';
-          if (err.startsWith('getFarmByAuthUid:') ||
-              err.startsWith('getPartnerByAuthUid:')) {
-            // The lookup itself failed (network/rules) — don't treat it
-            // as "no farm", or we could create a duplicate farm.
-            await FirebaseAuth.instance.signOut();
-            _showSnack('Could not check your account. Check your connection and try again.');
-            return;
-          }
-          // Account exists but its farm was never created (registration
-          // was interrupted). Let the user finish setup.
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => const CompleteFarmSetupScreen()),
-                (route) => false,
-          );
-          return;
-        }
-
-        // Not approved by the admin yet (or rejected / blocked): the
-        // approval screen is the ONLY place this user can go.
-        if (farm.status == 'Pending' ||
-            farm.status == 'Rejected' ||
-            farm.status == 'Blocked') {
-          Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(
-              builder: (_) => FarmApprovalPendingScreen(
-                farmId: farm.id,
-                farmName: farm.farmName,
-                ownerName: farm.ownerName,
-              ),
-            ),
-                (route) => false,
-          );
-          return;
-        }
-      }
-
-      Navigator.of(context).pushNamedAndRemoveUntil('/home', (route) => false);
+      await routeSignedInUser(context, _showSnack);
     } on TimeoutException {
-      _showSnack('This is taking too long. Check your connection and try again.');
+      _showSnack(
+        'This is taking too long. Check your connection and try again.',
+      );
     } on FirebaseAuthException catch (e) {
       _showSnack(_mapAuthError(e.code));
     } on FirebaseException catch (e) {
@@ -162,7 +129,9 @@ class _LoginScreenState extends State<LoginScreen> {
         content: TextField(
           controller: emailController,
           keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(hintText: 'Enter your registered email'),
+          decoration: const InputDecoration(
+            hintText: 'Enter your registered email',
+          ),
         ),
         actions: [
           TextButton(
@@ -170,19 +139,24 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Text('Cancel', style: AppTheme.body(size: 14)),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryGreen),
+            style: ElevatedButton.styleFrom(backgroundColor: authGreen),
             onPressed: () async {
               final email = emailController.text.trim();
               if (email.isEmpty) return;
               try {
-                await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+                await FirebaseAuth.instance.sendPasswordResetEmail(
+                  email: email,
+                );
                 if (dialogContext.mounted) Navigator.pop(dialogContext);
                 _showSnack('Password reset link sent to $email');
               } catch (_) {
                 _showSnack('Could not send reset link. Check the email');
               }
             },
-            child: const Text('Send Link', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Send Link',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -191,175 +165,67 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      body: SingleChildScrollView(
+    return AuthScaffold(
+      title: 'Welcome back\nto your farm',
+      subtitle:
+      'Access your herd records, milk yield, and daily tasks in one place.',
+      isSignIn: true,
+      onSwitch: _isLoading
+          ? null
+          : () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const RegisterScreen()),
+      ),
+      child: Form(
+        key: _formKey,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FadeInDown(
-              duration: const Duration(milliseconds: 250),
-              child: Container(
-                padding: const EdgeInsets.only(top: 60, bottom: 30, left: 24, right: 24),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: AppColors.headerGradient,
-                  ),
-                  borderRadius: BorderRadius.only(
-                    bottomLeft: Radius.circular(36),
-                    bottomRight: Radius.circular(36),
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Container(
-                      width: 85,
-                      height: 85,
-                      padding: const EdgeInsets.all(1),
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/icon/app_icon.png',
-                          fit: BoxFit.contain,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text('My Goat Farms',
-                        style: AppTheme.body(size: 13, color: Colors.white, weight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Text('Welcome back', style: AppTheme.heading(size: 24, color: Colors.white)),
-                    const SizedBox(height: 4),
-                    Text('Login to manage your farm',
-                        style: AppTheme.body(size: 13, color: Colors.white70)),
-                  ],
-                ),
-              ),
+            GoogleSection(
+              label: 'Continue with Google',
+              onPressed: _isLoading ? null : _google,
             ),
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    FadeInUp(
-                      delay: const Duration(milliseconds: 60),
-                      duration: const Duration(milliseconds: 250),
-                      child: TextFormField(
-                        controller: _identifierController,
-                        validator: _validateIdentifier,
-                        keyboardType: TextInputType.emailAddress,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          hintText: 'Email',
-                          prefixIcon: Icon(
-                            Icons.email_outlined,
-                            color: AppColors.primaryGreen,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    FadeInUp(
-                      delay: const Duration(milliseconds: 100),
-                      duration: const Duration(milliseconds: 250),
-                      child: TextFormField(
-                        controller: _passwordController,
-                        obscureText: _obscurePassword,
-                        validator: _validatePassword,
-                        decoration: InputDecoration(
-                          hintText: 'Password',
-                          prefixIcon: const Icon(Icons.lock_outline, color: AppColors.primaryGreen),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                              color: AppColors.textGrey,
-                            ),
-                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    FadeInUp(
-                      delay: const Duration(milliseconds: 130),
-                      duration: const Duration(milliseconds: 250),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: Checkbox(
-                              value: _rememberMe,
-                              activeColor: AppColors.primaryGreen,
-                              onChanged: (v) => setState(() => _rememberMe = v ?? false),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('Remember Me', style: AppTheme.body(size: 13)),
-                          const Spacer(),
-                          GestureDetector(
-                            onTap: _showForgotPasswordDialog,
-                            child: Text(
-                              'Forgot Password?',
-                              style: AppTheme.body(size: 13, color: AppColors.darkGreen, weight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    FadeInUp(
-                      delay: const Duration(milliseconds: 160),
-                      duration: const Duration(milliseconds: 250),
-                      child: SizedBox(
-                        height: 54,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _login,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primaryGreen,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
-                          ),
-                          child: _isLoading
-                              ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
-                          )
-                              : Text('Login', style: AppTheme.heading(size: 16, color: Colors.white)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    FadeInUp(
-                      delay: const Duration(milliseconds: 220),
-                      duration: const Duration(milliseconds: 250),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text("Don't have a farm account? ", style: AppTheme.body(size: 13)),
-                          GestureDetector(
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const RegisterScreen()),
-                            ),
-                            child: Text(
-                              'Register',
-                              style: AppTheme.body(size: 13, color: AppColors.darkGreen, weight: FontWeight.w700),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+            AuthField(
+              label: 'Email address',
+              hint: 'owner@greenvalleyfarm.com',
+              icon: Icons.mail_outline,
+              controller: _identifierController,
+              autofill: AutofillHints.email,
+              validator: _validateIdentifier,
+              keyboard: TextInputType.emailAddress,
+            ),
+            AuthField(
+              label: 'Password',
+              hint: 'Enter your password',
+              icon: Icons.lock_outline,
+              controller: _passwordController,
+              autofill: AutofillHints.password,
+              validator: _validatePassword,
+              password: true,
+            ),
+            Row(
+              children: [
+                Checkbox(
+                  value: _rememberMe,
+                  activeColor: authGreen,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (v) => setState(() => _rememberMe = v ?? false),
                 ),
-              ),
+                Expanded(child: Text('Remember me', style: authText(13))),
+                TextButton(
+                  onPressed: _showForgotPasswordDialog,
+                  child: Text(
+                    'Forgot password?',
+                    style: authText(13, FontWeight.w700, authGreen),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            AuthButton(
+              label: 'Sign in to farm',
+              loading: _isLoading,
+              onPressed: _login,
             ),
           ],
         ),
