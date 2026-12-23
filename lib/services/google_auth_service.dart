@@ -23,7 +23,8 @@ String googleErrorMessage(Object error) {
   if (text.contains('network')) {
     return 'No internet connection. Please try again.';
   }
-  if (text.contains('ApiException: 10')) {
+  // Release builds rename ApiException, so match the status code itself.
+  if (RegExp(r': 10\b').hasMatch(text)) {
     return 'Google sign-in is not set up for this app build yet.';
   }
   if (text.contains('user-disabled')) return 'This account has been disabled.';
