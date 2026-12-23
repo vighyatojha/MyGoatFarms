@@ -13,6 +13,7 @@ import '../../../widgets/fast_route.dart';
 import '../../finance/credit_customer_detail_screen.dart';
 import '../../home/delivery_flow/complete_goats_selector_screen.dart';
 import '../../home/delivery_flow/delivery_section.dart';
+import '../../palai/receive_payment_screen.dart';
 import '../customer_profile_screen.dart';
 import 'customer_sales_history_screen.dart';
 import 'customer_trading_ledger_screen.dart';
@@ -171,6 +172,64 @@ class _CustomerHubProfileScreenState extends State<CustomerHubProfileScreen> {
     }
   }
 
+  /// Everything money can be received against for this customer. One
+  /// choice opens straight away; several are listed. Open bookings are not
+  /// a choice: their balance is taken when the delivery is completed.
+  Future<void> _receivePayment(CustomerAccount a) async {
+    final options = <({String title, IconData icon, VoidCallback open})>[
+      if (a.goatSaleCredit > 0)
+        (
+        title: 'Goat sale balance · ${hubMoney(a.goatSaleCredit)}',
+        icon: Icons.sell_outlined,
+        open: () => _collect(a),
+        ),
+      for (final p in a.palaiCustomers)
+        (
+        title: 'Palai payment · ${p.name}',
+        icon: Icons.home_work_outlined,
+        open: () => _push(ReceivePaymentScreen(presetCustomer: p)),
+        ),
+    ];
+
+    if (options.isEmpty) {
+      _snack(a.waitGroups.isNotEmpty || a.bookingGroups.isNotEmpty
+          ? 'No delivered balance yet. Payment for open bookings is taken '
+          'when you complete the delivery.'
+          : 'Nothing is pending for this customer.');
+      return;
+    }
+
+    if (options.length == 1) {
+      options.single.open();
+      return;
+    }
+
+    final picked = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      backgroundColor: Colors.white,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final o in options)
+                ListTile(
+                  leading: Icon(o.icon, color: AppColors.primaryGreen),
+                  title: Text(o.title, style: AppTheme.heading(size: 13.5)),
+                  onTap: () => Navigator.of(sheetContext).pop(o.open),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (picked != null && mounted) picked();
+  }
+
   Future<void> _call(String mobile) async {
     final digits = mobile.replaceAll(RegExp(r'[^0-9+]'), '');
     if (digits.isEmpty) return;
@@ -242,8 +301,7 @@ class _CustomerHubProfileScreenState extends State<CustomerHubProfileScreen> {
               ],
             ),
           ),
-          bottomNavigationBar:
-          a != null && a.goatSaleCredit > 0 ? _bottomBar(a) : null,
+          bottomNavigationBar: a == null ? null : _bottomBar(a),
         );
       },
     );
@@ -419,8 +477,6 @@ class _CustomerHubProfileScreenState extends State<CustomerHubProfileScreen> {
             children: [
               HubFact('Pending on sales', hubMoney(a.goatSaleCredit),
                   color: a.goatSaleCredit > 0 ? HubColors.owes : null),
-              HubFact('Advance held', hubMoney(a.goatSaleAdvance),
-                  color: a.goatSaleAdvance > 0 ? AppColors.success : null),
               HubFact('Paid on bookings', hubMoney(a.bookingAdvancePaid),
                   color: a.bookingAdvancePaid > 0 ? AppColors.success : null),
             ],
@@ -454,10 +510,12 @@ class _CustomerHubProfileScreenState extends State<CustomerHubProfileScreen> {
               backgroundColor: AppColors.primaryGreen,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            onPressed: () => _collect(a),
+            onPressed: () => unawaited(_receivePayment(a)),
             icon: const Icon(Icons.payments_outlined, size: 20),
             label: Text(
-              'Collect ${hubMoney(a.goatSaleCredit)}',
+              a.goatSaleCredit > 0
+                  ? 'Receive payment · ${hubMoney(a.goatSaleCredit)}'
+                  : 'Receive payment',
               style: AppTheme.heading(size: 15, color: Colors.white),
             ),
           ),

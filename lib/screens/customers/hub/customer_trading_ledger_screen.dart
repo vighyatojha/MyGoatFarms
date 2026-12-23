@@ -173,8 +173,6 @@ class _CustomerTradingLedgerScreenState extends State<CustomerTradingLedgerScree
               HubFact('Total billed', hubMoney(h.totalBought)),
               HubFact('Total received', hubMoney(h.totalReceived),
                   color: AppColors.success),
-              HubFact('Advance held', hubMoney(a.goatSaleAdvance),
-                  color: a.goatSaleAdvance > 0 ? AppColors.success : null),
             ],
           ),
           const SizedBox(height: 10),

@@ -135,6 +135,83 @@ class _CompleteGoatsSelectorScreenState
   bool _busy = false;
 
   // ===========================================================================
+  // WEIGHT (Wait on Delivery)
+  // ===========================================================================
+
+  Future<void> _editWeight({
+    required String label,
+    required double current,
+    required Future<void> Function(double weight) save,
+  }) async {
+    if (_busy) return;
+
+    var text = current > 0 ? current.toStringAsFixed(1) : '';
+    final weight = await showDialog<double>(
+      context: context,
+      builder: (dialogContext) {
+        void submit() {
+          final value = double.tryParse(text.trim());
+          if (value != null && value > 0 && value.isFinite) {
+            Navigator.of(dialogContext).pop(value);
+          }
+        }
+
+        return AlertDialog(
+          title: Text(
+            '${current > 0 ? 'Update' : 'Add'} weight · $label',
+            style: AppTheme.heading(size: 16),
+          ),
+          content: TextFormField(
+            initialValue: text,
+            autofocus: true,
+            keyboardType:
+            const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(suffixText: 'kg'),
+            onChanged: (v) => text = v,
+            onFieldSubmitted: (_) => submit(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            TextButton(onPressed: submit, child: const Text('Save')),
+          ],
+        );
+      },
+    );
+
+    if (weight == null || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await save(weight);
+      if (mounted) _snack('Weight saved.');
+    } catch (e) {
+      if (mounted) {
+        _snack(FirestoreService.instance.describeError(e), error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _weightButton(double current, VoidCallback onPressed) {
+    return TextButton(
+      onPressed: _busy ? null : onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: AppColors.darkGreen,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
+      child: Text(
+        current > 0 ? 'Update weight' : 'Add weight',
+        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
+  // ===========================================================================
   // SELECTION
   // ===========================================================================
 
@@ -638,6 +715,25 @@ class _CompleteGoatsSelectorScreenState
                 ],
               ),
             ),
+            if (_section.isWait)
+              StreamBuilder<double>(
+                stream: _latestWeightOf(goat),
+                builder: (context, snap) {
+                  final weight = snap.data ?? goat.weight;
+                  return _weightButton(
+                    weight,
+                        () => _editWeight(
+                      label: goat.id,
+                      current: weight,
+                      save: (w) => GoatService.instance.setLatestWeight(
+                        farmId: widget.farmId,
+                        goatId: goat.id,
+                        weight: w,
+                      ),
+                    ),
+                  );
+                },
+              ),
             Checkbox(
               value: ticked,
               activeColor: AppColors.darkGreen,
@@ -835,6 +931,23 @@ class _CompleteGoatsSelectorScreenState
                 ],
               ),
             ),
+            if (_section.isWait)
+              _weightButton(
+                g.weight,
+                    () => _editWeight(
+                  label: g.label,
+                  current: g.weight,
+                  save: (w) async {
+                    await SaleGoatDetailsService.instance.setLatestWeight(
+                      farmId: widget.farmId,
+                      saleId: b.id,
+                      index: g.index,
+                      lotDisplayId: b.sale.lotDisplayId,
+                      weight: w,
+                    );
+                  },
+                ),
+              ),
             if (goingNow)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),

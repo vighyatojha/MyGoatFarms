@@ -357,6 +357,45 @@ class GoatService {
     return ref.id;
   }
 
+  /// Sets the goat's current weight WITHOUT adding a second record: the
+  /// newest weight entry is overwritten (its photo and notes stay). A goat
+  /// with no entry yet gets one, under a fixed id so that two saves can
+  /// never create two.
+  Future<void> setLatestWeight({
+    required String farmId,
+    required String goatId,
+    required double weight,
+  }) async {
+    final history = _weightHistory(farmId, goatId);
+    final latest = await history
+        .orderBy('date', descending: true)
+        .limit(1)
+        .get()
+        .timeout(_timeout);
+    final data = <String, dynamic>{
+      'weight': weight,
+      'date': Timestamp.fromDate(DateTime.now()),
+    };
+
+    if (latest.docs.isEmpty) {
+      await history.doc('current').set({
+        ...data,
+        'notes': '',
+        'createdAt': FieldValue.serverTimestamp(),
+      }).timeout(_timeout);
+    } else {
+      await latest.docs.first.reference.update(data).timeout(_timeout);
+    }
+
+    ActivityLogger.log(
+      farmId: farmId,
+      type: ActivityType.goatWeightRecorded,
+      title: 'Goat Weight Updated',
+      subtitle: ActivityLogger.join([goatId, ActivityLogger.kg(weight)]),
+      module: 'trading',
+    );
+  }
+
   Stream<List<GoatWeightEntry>>
   weightHistoryStream({
     required String farmId,

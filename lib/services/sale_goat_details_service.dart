@@ -376,6 +376,49 @@ class SaleGoatDetailsService {
         },
       );
 
+  /// Like [updateWeight], but overwrites the newest weight in the history
+  /// instead of adding another one.
+  Future<void> setLatestWeight({
+    required String farmId,
+    required String saleId,
+    required int index,
+    required String lotDisplayId,
+    required double weight,
+  }) async {
+    final snap = await _col(farmId)
+        .doc(docId(saleId, index))
+        .get()
+        .timeout(_timeout);
+    final history = List<dynamic>.of(
+      (snap.data()?['weightHistory'] as List?) ?? const [],
+    );
+    final entry = {'weight': weight, 'date': Timestamp.now()};
+
+    var latest = -1;
+    DateTime? latestDate;
+    for (var i = 0; i < history.length; i++) {
+      final date = _date((history[i] as Map)['date']) ?? DateTime(0);
+      if (latestDate == null || !date.isBefore(latestDate)) {
+        latest = i;
+        latestDate = date;
+      }
+    }
+
+    if (latest < 0) {
+      history.add(entry);
+    } else {
+      history[latest] = entry;
+    }
+
+    await _write(
+      farmId: farmId,
+      saleId: saleId,
+      index: index,
+      lotDisplayId: lotDisplayId,
+      fields: {'weight': weight, 'weightHistory': history},
+    );
+  }
+
   Future<void> setAgeMonths({
     required String farmId,
     required String saleId,
