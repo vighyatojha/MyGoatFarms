@@ -7,13 +7,14 @@ import '../../../app_theme.dart';
 import '../../../models/customer_account.dart';
 import '../../../models/customer_sales_history.dart';
 import '../../../models/palai_models.dart';
+import '../../../services/goat_service.dart';
+import '../../../services/firestore_service.dart';
 import '../../../services/customer_account_service.dart';
 import '../../../services/payment_reminder_service.dart';
 import '../../../widgets/fast_route.dart';
-import '../../finance/credit_customer_detail_screen.dart';
+import '../../trading/trading_receive_payment_screen.dart';
 import '../../home/delivery_flow/complete_goats_selector_screen.dart';
 import '../../home/delivery_flow/delivery_section.dart';
-import '../../palai/receive_payment_screen.dart';
 import '../customer_profile_screen.dart';
 import 'customer_sales_history_screen.dart';
 import 'customer_trading_ledger_screen.dart';
@@ -160,74 +161,61 @@ class _CustomerHubProfileScreenState extends State<CustomerHubProfileScreen> {
   /// Collect a delivered sale's balance. One Finance credit group: its
   /// existing collect screen. More than one: the ledger, where each unpaid
   /// sale has its own Collect button.
-  void _collect(CustomerAccount a) {
-    if (a.credits.length == 1) {
-      _push(CreditCustomerDetailScreen(
-        farmId: widget.farmId,
-        creditKey: a.credits.single.key,
-        customerName: a.name,
-      ));
-    } else {
-      _openLedger(a);
-    }
-  }
-
-  /// Everything money can be received against for this customer. One
-  /// choice opens straight away; several are listed. Open bookings are not
-  /// a choice: their balance is taken when the delivery is completed.
+  /// Trading money only: delivered sale balances and open bookings. Palai
+  /// payments are never taken from this screen.
   Future<void> _receivePayment(CustomerAccount a) async {
-    final options = <({String title, IconData icon, VoidCallback open})>[
-      if (a.goatSaleCredit > 0)
-        (
-        title: 'Goat sale balance · ${hubMoney(a.goatSaleCredit)}',
-        icon: Icons.sell_outlined,
-        open: () => _collect(a),
-        ),
-      for (final p in a.palaiCustomers)
-        (
-        title: 'Palai payment · ${p.name}',
-        icon: Icons.home_work_outlined,
-        open: () => _push(ReceivePaymentScreen(presetCustomer: p)),
-        ),
+    // Delivered sales that still owe money come first.
+    final dues = <TradingDue>[
+      for (final credit in a.credits)
+        for (final sale in credit.sales)
+          if (sale.canCollectBalance && sale.billBalanceDue > 0)
+            TradingDue(sale: sale, label: 'Delivered · Sale ${sale.id}'),
     ];
 
-    if (options.isEmpty) {
-      _snack(a.waitGroups.isNotEmpty || a.bookingGroups.isNotEmpty
-          ? 'No delivered balance yet. Payment for open bookings is taken '
-          'when you complete the delivery.'
-          : 'Nothing is pending for this customer.');
+    try {
+      final goats =
+      await GoatService.instance.goatsStream(widget.farmId).first;
+
+      for (final section in DeliverySection.values) {
+        final groups = section.isWait ? a.waitGroups : a.bookingGroups;
+        if (groups.isEmpty) continue;
+
+        final keys = groups.map((g) => g.key).toSet();
+        final sales = await section.openSalesStream(widget.farmId).first;
+
+        for (final customer
+        in section.group(sales: sales, goats: goats)) {
+          if (!keys.contains(customer.key)) continue;
+
+          for (final booking in customer.bookings) {
+            final sale = booking.sale;
+            if (sale.billBalanceDue <= 0) continue;
+
+            dues.add(TradingDue(
+              sale: sale,
+              label: '${section.isWait ? 'Wait on Delivery' : 'Booking'} · '
+                  'Sale ${sale.id}',
+            ));
+          }
+        }
+      }
+    } catch (e) {
+      if (mounted) _snack(FirestoreService.instance.describeError(e));
       return;
     }
 
-    if (options.length == 1) {
-      options.single.open();
+    if (!mounted) return;
+
+    if (dues.isEmpty) {
+      _snack('Nothing is pending in Trading for this customer.');
       return;
     }
 
-    final picked = await showModalBottomSheet<VoidCallback>(
-      context: context,
-      backgroundColor: Colors.white,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheetContext) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final o in options)
-                ListTile(
-                  leading: Icon(o.icon, color: AppColors.primaryGreen),
-                  title: Text(o.title, style: AppTheme.heading(size: 13.5)),
-                  onTap: () => Navigator.of(sheetContext).pop(o.open),
-                ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    if (picked != null && mounted) picked();
+    _push(TradingReceivePaymentScreen(
+      farmId: widget.farmId,
+      customerName: a.name,
+      dues: dues,
+    ));
   }
 
   Future<void> _call(String mobile) async {

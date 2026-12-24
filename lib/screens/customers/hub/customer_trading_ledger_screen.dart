@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../../app_theme.dart';
 import '../../../models/customer_account.dart';
+import '../../../models/customer_credit.dart';
 import '../../../models/customer_sales_history.dart';
 import '../../../services/customer_account_service.dart';
+import '../../../services/sales_service.dart';
 import '../../../widgets/fast_route.dart';
 import '../../finance/credit_customer_detail_screen.dart';
 import '../../trading/sale_receipt_screen.dart';
@@ -40,6 +43,9 @@ class CustomerTradingLedgerScreen extends StatefulWidget {
 class _CustomerTradingLedgerScreenState extends State<CustomerTradingLedgerScreen> {
   late final Stream<CustomerProfileData> _data = CustomerAccountService.instance
       .profileStream(widget.farmId, widget.personKey);
+
+  late final Future<List<BookingReceipt>> _receipts =
+  SalesService.instance.bookingReceipts(widget.farmId);
 
   final Set<String> _expanded = <String>{};
   int _historyShown = 20;
@@ -81,6 +87,58 @@ class _CustomerTradingLedgerScreenState extends State<CustomerTradingLedgerScree
     );
   }
 
+  /// Money taken against this customer's bookings, one line per receipt.
+  Widget _bookingPayments(CustomerAccount a) {
+    return FutureBuilder<List<BookingReceipt>>(
+      future: _receipts,
+      builder: (context, snap) {
+        final mine = (snap.data ?? const <BookingReceipt>[])
+            .where((r) => a.saleKeys.contains(CustomerCredit.keyFor(r.sale)))
+            .toList();
+
+        if (snap.hasError) {
+          return Text(
+            'Booking payments could not be loaded.',
+            style: AppTheme.body(size: 12, color: AppColors.error),
+          );
+        }
+        if (mine.isEmpty) return const SizedBox.shrink();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HubSection('Booking payments', count: mine.length),
+            HubCard(
+              child: Column(
+                children: [
+                  for (final r in mine)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        'Sale ${r.sale.id} · ${r.method}',
+                        style: AppTheme.heading(size: 13),
+                      ),
+                      subtitle: Text(
+                        DateFormat('dd MMM yyyy, hh:mm a').format(r.date),
+                        style: AppTheme.body(size: 11),
+                      ),
+                      trailing: Text(
+                        hubMoney(r.amount),
+                        style: AppTheme.heading(
+                            size: 13, color: AppColors.success),
+                      ),
+                      onTap: () => _openReceipt(r.sale.id),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _body(CustomerAccount a, CustomerSalesHistory h) {
     final unpaid = h.delivered.where((l) => l.hasBalance).toList();
     final history = h.accountHistory;
@@ -106,6 +164,7 @@ class _CustomerTradingLedgerScreenState extends State<CustomerTradingLedgerScree
             _unpaidCard(a, l),
             const SizedBox(height: 10),
           ],
+        _bookingPayments(a),
         HubSection('Account history', count: history.length),
         if (history.isEmpty)
           const HubMessage(
@@ -177,7 +236,7 @@ class _CustomerTradingLedgerScreenState extends State<CustomerTradingLedgerScree
           ),
           const SizedBox(height: 10),
           Text(
-            'Delivered goat sales only. Open bookings and Palai bills are not part of this ledger.',
+            'Delivered goat sales and booking payments. Palai bills are not part of this ledger.',
             style: AppTheme.body(size: 10),
           ),
           if (h.needsCheckCount > 0) ...[

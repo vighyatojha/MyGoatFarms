@@ -37,6 +37,14 @@ import 'health_reminder_scheduler.dart';
 /// This class currently covers Section 1 (Data Model Additions) plus the
 /// Task 2.2 customer-lookup groundwork. Branch save/transition logic
 /// (Section 3) is added task-by-task on top of this.
+typedef BookingReceipt = ({
+Sale sale,
+double amount,
+String method,
+String note,
+DateTime date,
+});
+
 class SalesService {
   SalesService._();
 
@@ -4074,6 +4082,138 @@ class SalesService {
       ]),
       module: 'trading',
     );
+  }
+
+  /// Money received on a booking that is still open (Wait on Delivery or
+  /// Booking / Holding). Trading only: it is added to the booking's advance,
+  /// so delivery, cancellation and customer balances all see it, and the
+  /// Palai balance is never touched.
+  ///
+  /// Finance keeps one advance entry per booking, so the extra money is
+  /// added to that entry and keeps its date. Each receipt's own date and
+  /// method are kept on the sale in `advanceReceipts`.
+  Future<void> receiveBookingAdvance({
+    required String farmId,
+    required String saleId,
+    required double amount,
+    required String paymentMethod,
+    String note = '',
+  }) async {
+    final paid = SaleDraft.round2(amount);
+
+    if (paid <= 0) {
+      throw StateError('Enter an amount greater than zero.');
+    }
+
+    await _db.runTransaction((transaction) async {
+      final saleRef = _sales(farmId).doc(saleId);
+      final revenueRef = _transactions(farmId)
+          .doc(_saleRevenueDocId(saleId, 'initial'));
+
+      final saleSnap = await transaction.get(saleRef);
+      final revenueSnap = await transaction.get(revenueRef);
+
+      if (!saleSnap.exists) {
+        throw StateError('This booking could not be found.');
+      }
+
+      final sale = Sale.fromDoc(saleSnap);
+      final isWait = sale.status == Sale.statusWaitForDelivery;
+
+      if (!isWait && sale.status != Sale.statusBooked) {
+        throw StateError('This booking is no longer open.');
+      }
+
+      final due = sale.billBalanceDue;
+
+      if (paid > due) {
+        throw StateError(
+          'That is more than the amount still expected '
+              '(₹${due.toStringAsFixed(2)}).',
+        );
+      }
+
+      final advance = SaleDraft.round2(sale.billInitialPayment + paid);
+      final revenue = SaleDraft.round2(
+        Sale.revenueFromPaid(
+          paid: advance,
+          revenueTotal: sale.billRevenueTotal,
+        ),
+      );
+
+      transaction.update(saleRef, {
+        isWait ? 'bookingAdvanceAmount' : 'bookingAmount': advance,
+        'paymentStatus': _paymentStatusFor(
+          balanceDue: SaleDraft.round2(due - paid),
+          paid: advance,
+        ),
+        'advanceReceipts': FieldValue.arrayUnion([
+          {
+            'amount': paid,
+            'method': paymentMethod,
+            'note': note.trim(),
+            'date': Timestamp.now(),
+          },
+        ]),
+      });
+
+      if (revenueSnap.exists) {
+        transaction.update(revenueRef, {'amount': revenue});
+      } else {
+        _writeInitialRevenueInTransaction(
+          transaction: transaction,
+          farmId: farmId,
+          saleId: saleId,
+          paid: advance,
+          revenueTotal: sale.billRevenueTotal,
+          date: DateTime.now(),
+          customerName: sale.customerName,
+          paymentMethod: paymentMethod,
+          lotId: sale.lotDocId,
+          customerId: sale.isLotSale ? sale.customerId : '',
+        );
+      }
+    }).timeout(_timeout * 2);
+
+    ActivityLogger.log(
+      farmId: farmId,
+      type: ActivityType.balancePaymentReceived,
+      title: 'Booking Advance Received',
+      subtitle: ActivityLogger.join([
+        'Sale $saleId',
+        ActivityLogger.money(paid),
+        paymentMethod,
+      ]),
+      module: 'trading',
+    );
+  }
+
+  /// Every payment taken on a booking through [receiveBookingAdvance],
+  /// newest first, each with its own date.
+  Future<List<BookingReceipt>> bookingReceipts(String farmId) async {
+    final snap = await _sales(farmId)
+        .where('advanceReceipts', isNull: false)
+        .get()
+        .timeout(_timeout);
+    final receipts = <BookingReceipt>[];
+
+    for (final doc in snap.docs) {
+      final sale = Sale.fromDoc(doc);
+
+      for (final raw in (doc.data()['advanceReceipts'] as List?) ?? const []) {
+        final entry = raw as Map;
+        receipts.add((
+        sale: sale,
+        amount: (entry['amount'] as num?)?.toDouble() ?? 0,
+        method: (entry['method'] ?? '').toString(),
+        note: (entry['note'] ?? '').toString(),
+        date: (entry['date'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        ));
+      }
+    }
+
+    receipts.sort((a, b) => b.date.compareTo(a.date));
+    return receipts;
   }
 
   /// Voids ONE balance payment of a sale (entered by mistake). To correct

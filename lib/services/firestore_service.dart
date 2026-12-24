@@ -1733,8 +1733,8 @@ class FirestoreService {
     ));
   }
 
-  /// Streams total payments received (income only) so far this calendar
-  /// month, across all transactions for the farm.
+  /// Streams the Palai payments received so far this calendar month.
+  /// Trading money is deliberately left out.
   Stream<double> monthlyPaymentsReceivedStream(String farmId) {
     final now = DateTime.now();
     final startOfMonth = DateTime(now.year, now.month, 1);
@@ -1750,7 +1750,11 @@ class FirestoreService {
       double total = 0;
       for (final doc in snap.docs) {
         final data = doc.data();
-        if (_isIncomeTransaction(data)) {
+        // Palai money always carries its payment or bill. Trading sales,
+        // supplier refunds and manual revenue carry neither.
+        final isPalai =
+            data['paymentId'] != null || data['billId'] != null;
+        if (isPalai && _isIncomeTransaction(data)) {
           total += (data['amount'] ?? 0).toDouble();
         }
       }

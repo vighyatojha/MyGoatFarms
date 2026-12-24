@@ -14,6 +14,7 @@ import '../models/sale_model.dart';
 import '../models/trading_purchase_model.dart';
 import '../models/supplier_ledger_entry_model.dart';
 import 'firestore_service.dart';
+import 'sales_service.dart';
 
 /// Handles the new farm-wide Finance module: expenses, manual revenue,
 /// finance summaries, and the customer ledger view.
@@ -991,6 +992,66 @@ class FinanceService {
     );
   }
 
+  /// Booking payments are stored inside the booking's single advance entry.
+  /// This lists each one as its own row on the day it was received and
+  /// takes it out of the advance row, so the amounts still add up once.
+  Future<void> _showBookingReceipts(
+      String farmId,
+      List<FinanceTransactionRow> rows,
+      ) async {
+    final receipts = await SalesService.instance.bookingReceipts(farmId);
+    final perSale = <String, double>{};
+
+    for (final r in receipts) {
+      perSale[r.sale.id] = (perSale[r.sale.id] ?? 0) + r.amount;
+      rows.add(
+        FinanceTransactionRow(
+          id: 'sale_${r.sale.id}_initial',
+          isIncome: true,
+          category: RevenueCategories.soldGoatRevenue,
+          title: r.sale.customerName,
+          amount: r.amount,
+          date: r.date,
+          customerName: r.sale.customerName,
+          paymentMethod: r.method,
+          note: r.note.isEmpty ? 'Booking payment, Sale ${r.sale.id}' : r.note,
+          sourceCollection: 'transactions',
+        ),
+      );
+    }
+
+    for (final sale in perSale.entries) {
+      // The advance row itself, not the receipt rows that share its id.
+      final i = rows.indexWhere(
+            (row) =>
+        row.id == 'sale_${sale.key}_initial' &&
+            !receipts.any((r) => r.date == row.date && r.sale.id == sale.key),
+      );
+      if (i < 0) continue;
+
+      final row = rows[i];
+      final rest = row.amount - sale.value;
+
+      if (rest < 0.01) {
+        rows.removeAt(i);
+        continue;
+      }
+
+      rows[i] = FinanceTransactionRow(
+        id: row.id,
+        isIncome: true,
+        category: row.category,
+        title: row.title,
+        amount: rest,
+        date: row.date,
+        customerName: row.customerName,
+        paymentMethod: row.paymentMethod,
+        note: row.note,
+        sourceCollection: row.sourceCollection,
+      );
+    }
+  }
+
   /// Combined recent-transactions feed for the Overview screen — merges
   /// the last [limit] income rows and expense rows into one
   /// newest-first list.
@@ -1070,6 +1131,10 @@ class FinanceService {
           sourceCollection: 'expenses',
         ),
       );
+    }
+
+    if (scope == FinanceScope.trading) {
+      await _showBookingReceipts(farmId, rows);
     }
 
     rows.sort((a, b) => b.date.compareTo(a.date));

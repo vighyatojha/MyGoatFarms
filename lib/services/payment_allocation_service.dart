@@ -3,7 +3,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/monthly_bill_model.dart';
 import '../utils/billing_ledger.dart';
 import 'firestore_service.dart';
-import 'sales_service.dart';
 
 // ===========================================================================
 // LEDGER: reading and writing monthly bills as per-month debt
@@ -354,7 +353,7 @@ class DuesReduction {
 ///
 ///   1. unpaid Palai months, oldest first, then Palai dues not tied to a
 ///      bill (checkout charges, older balances);
-///   2. unpaid goat sales, oldest first (existing Trading settlement);
+///   2. (Trading goat sales are NOT touched: that balance stays in Trading);
 ///   3. anything left becomes the customer's advance.
 ///
 /// Only the part in step 1 is written as Palai income. Goat sales write
@@ -403,23 +402,6 @@ class PaymentAllocationService {
     final billRefs =
     await PalaiLedger.instance.monthlyBillRefs(farmId, customerId);
 
-    // Goat sales owed by the same person. A failed lookup must never block
-    // a Palai payment: the excess then simply becomes advance.
-    var goatSaleIds = const <String>[];
-    try {
-      final before = (await customerRef.get().timeout(_timeout)).data() ?? {};
-      final credit = await SalesService.instance.creditForPerson(
-        farmId,
-        customerId: customerId,
-        mobile: (before['mobileNumber'] ?? '').toString(),
-        name: (before['name'] ?? '').toString(),
-      );
-      goatSaleIds =
-          credit?.sales.map((sale) => sale.id).toList() ?? const <String>[];
-    } catch (_) {
-      goatSaleIds = const <String>[];
-    }
-
     final actor = await FirestoreService.instance.getCurrentActor();
 
     return _db.runTransaction<StandalonePaymentResult>((transaction) async {
@@ -432,13 +414,6 @@ class PaymentAllocationService {
       }
 
       final ledger = await PalaiLedger.instance.read(transaction, billRefs);
-
-      final saleSnapshots =
-      await SalesService.instance.readSalesForSettlement(
-        transaction,
-        farmId,
-        goatSaleIds,
-      );
 
       final customer = customerSnapshot.data() ?? {};
       final customerName = (customer['name'] ?? '').toString();
@@ -466,22 +441,9 @@ class PaymentAllocationService {
       final pendingAfter = roundMoney(pendingBefore - appliedToPending);
 
       // ---------------------------------------------------------------
-      // 2. GOAT SALES, 3. ADVANCE
+      // 2. ADVANCE. Trading goat sales are never settled from here.
       // ---------------------------------------------------------------
-      final goatSettlement = reduction.excess > 0
-          ? SalesService.instance.settleSalesInTransaction(
-        transaction: transaction,
-        farmId: farmId,
-        saleSnapshots: saleSnapshots,
-        amount: reduction.excess,
-        paymentMethod: method,
-        note: 'Received with Customer Palai payment $paymentNumber',
-      )
-          : const GoatSaleSettlement([]);
-
-      final appliedToGoatSales = roundMoney(goatSettlement.total);
-      final advanceAdded =
-      roundMoney(reduction.excess - appliedToGoatSales);
+      final advanceAdded = roundMoney(reduction.excess);
       final advanceAfter = roundMoney(
         advanceBefore + (advanceAdded > 0 ? advanceAdded : 0),
       );
@@ -504,9 +466,6 @@ class PaymentAllocationService {
         'allocations':
         reduction.allocations.map((a) => a.toMap()).toList(),
         'amountAppliedToOtherDues': reduction.appliedToOtherDues,
-        'amountAppliedToGoatSales': appliedToGoatSales,
-        'goatSalesSettled':
-        goatSettlement.lines.map((line) => line.toMap()).toList(),
         'advanceAmount': advanceAdded,
         'advanceAdded': advanceAdded,
         'pendingBefore': pendingBefore,
@@ -586,7 +545,6 @@ class PaymentAllocationService {
         amountReceived: paidAmount,
         amountAppliedToPending: appliedToPending,
         pendingAfter: pendingAfter,
-        amountAppliedToGoatSales: appliedToGoatSales,
         advanceBefore: advanceBefore,
         advanceAdded: advanceAdded,
         advanceAfter: advanceAfter,
