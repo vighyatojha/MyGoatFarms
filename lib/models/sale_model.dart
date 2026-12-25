@@ -50,8 +50,7 @@ class SalePayment {
   /// onto this sale. No new cash came in (the money was received as the
   /// other booking's advance), and the other booking was settled in the
   /// same transaction, so it can never be voided on its own.
-  bool get isBookingTransfer =>
-      note.trim().startsWith(bookingTransferPrefix);
+  bool get isBookingTransfer => note.trim().startsWith(bookingTransferPrefix);
 
   factory SalePayment.fromMap(Map<String, dynamic> data) {
     final rawAmount = data['amount'];
@@ -83,8 +82,7 @@ class SalePayment {
       'date': Timestamp.fromDate(date),
       if (note.trim().isNotEmpty) 'note': note.trim(),
       if (voided) 'voided': true,
-      if (voided && voidedAt != null)
-        'voidedAt': Timestamp.fromDate(voidedAt!),
+      if (voided && voidedAt != null) 'voidedAt': Timestamp.fromDate(voidedAt!),
       if (voided && voidReason.trim().isNotEmpty)
         'voidReason': voidReason.trim(),
       if (voided && voidedByName.trim().isNotEmpty)
@@ -328,6 +326,10 @@ class Sale {
   /// SalesService.receiveBalancePayment.
   final List<SalePayment> payments;
 
+  /// Payments taken on an open booking. Their total is already inside the
+  /// booking / advance amount; kept so each one can be listed.
+  final List<({double amount, String method, DateTime? date})> advanceReceipts;
+
   /// How the initial payment (amount received / booking amount /
   /// advance) was made — Cash, UPI, Bank Transfer, ... Chosen in the
   /// Sell Goat form and used as the payment method of the Sold Goat
@@ -420,6 +422,7 @@ class Sale {
     this.palaiCustomerId,
     this.createdAt,
     this.payments = const [],
+    this.advanceReceipts = const [],
     this.paymentMethod,
     this.onCredit = false,
     this.discount = 0,
@@ -481,17 +484,13 @@ class Sale {
   // HELPERS
   // ---------------------------------------------------------------------
 
-  bool get isDeliverNow =>
-      deliveryType == deliveryTypeDeliverNow;
+  bool get isDeliverNow => deliveryType == deliveryTypeDeliverNow;
 
-  bool get isBooking =>
-      deliveryType == deliveryTypeBooking;
+  bool get isBooking => deliveryType == deliveryTypeBooking;
 
-  bool get isWaitForDelivery =>
-      deliveryType == deliveryTypeWaitForDelivery;
+  bool get isWaitForDelivery => deliveryType == deliveryTypeWaitForDelivery;
 
-  bool get isPalaiTransfer =>
-      deliveryType == deliveryTypePalai;
+  bool get isPalaiTransfer => deliveryType == deliveryTypePalai;
 
   bool get isMultiGoat => goatCount > 1;
 
@@ -530,8 +529,7 @@ class Sale {
   }
 
   @override
-  bool operator ==(Object other) =>
-      other is Sale && other.id == id;
+  bool operator ==(Object other) => other is Sale && other.id == id;
 
   @override
   int get hashCode => id.hashCode;
@@ -592,7 +590,9 @@ class Sale {
     }
 
     return hasPickupSettlement
-        ? _nonNegative(_legacyGoatValueAtWeight(pickupWeight!) - appliedDiscount)
+        ? _nonNegative(
+      _legacyGoatValueAtWeight(pickupWeight!) - appliedDiscount,
+    )
         : _round2(totalSaleAmount);
   }
 
@@ -607,9 +607,7 @@ class Sale {
   /// Money kept as advance or handed back because the customer had paid
   /// more than the final bill (see [excessToAdvance], [excessRefunded]).
   double get billExcessAdjusted => _nonNegative(
-    (excessToAdvance ?? 0) +
-        (excessRefunded ?? 0) +
-        (excessTransferred ?? 0),
+    (excessToAdvance ?? 0) + (excessRefunded ?? 0) + (excessTransferred ?? 0),
   );
 
   /// True when the goats were sold for one agreed price instead of a
@@ -636,15 +634,12 @@ class Sale {
   // exactly as before.
 
   /// Total weight recorded when the goats were sold / booked.
-  double get bookedWeightTotal =>
-      _nonNegative(bookingWeight ?? sellingWeight);
+  double get bookedWeightTotal => _nonNegative(bookingWeight ?? sellingWeight);
 
   /// The goat amount agreed at booking, before any discount.
   double get agreedGoatAmount {
     if (isFixedPrice) {
-      return _round2(
-        fixedSalePrice ?? (totalSaleAmount + appliedDiscount),
-      );
+      return _round2(fixedSalePrice ?? (totalSaleAmount + appliedDiscount));
     }
 
     return _round2(
@@ -728,9 +723,8 @@ class Sale {
           : 0.0;
 
   /// Goat Sale + Holding Charges + Transportation.
-  double get billCustomerTotal => _round2(
-    billGoatSale + billHoldingCharges + billTransportCharges,
-  );
+  double get billCustomerTotal =>
+      _round2(billGoatSale + billHoldingCharges + billTransportCharges);
 
   /// Money received when the sale was made: amount received (Deliver
   /// Now), booking amount (Booking) or advance (Wait for Delivery).
@@ -760,10 +754,7 @@ class Sale {
   /// balance due, revenue received, customer credit, lot totals) drops
   /// back when a payment is voided.
   double get billBalancePayments => _nonNegative(
-    payments.fold<double>(
-      0.0,
-          (sum, p) => p.voided ? sum : sum + p.amount,
-    ),
+    payments.fold<double>(0.0, (sum, p) => p.voided ? sum : sum + p.amount),
   );
 
   /// Position (in [payments]) of the newest payment that is not voided,
@@ -788,8 +779,7 @@ class Sale {
   );
 
   /// Customer Total - Amount Paid. Never negative.
-  double get billBalanceDue =>
-      _nonNegative(billCustomerTotal - billAmountPaid);
+  double get billBalanceDue => _nonNegative(billCustomerTotal - billAmountPaid);
 
   /// True once the goat(s) have actually left the farm: a Deliver Now
   /// sale, a completed Booking delivery, or a completed Wait for
@@ -840,10 +830,8 @@ class Sale {
   double get billRevenueTotal => _round2(billGoatSale + billHoldingCharges);
 
   /// Revenue earned so far from the money received so far.
-  double get billRevenueReceived => revenueFromPaid(
-    paid: billAmountPaid,
-    revenueTotal: billRevenueTotal,
-  );
+  double get billRevenueReceived =>
+      revenueFromPaid(paid: billAmountPaid, revenueTotal: billRevenueTotal);
 
   /// How much of [paid] counts as revenue given the sale's
   /// [revenueTotal] (Goat Sale + Holding Charges). Money past that is
@@ -884,9 +872,7 @@ class Sale {
   // FIRESTORE
   // ---------------------------------------------------------------------
 
-  factory Sale.fromDoc(
-      DocumentSnapshot<Map<String, dynamic>> doc,
-      ) {
+  factory Sale.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? {};
 
     DateTime? dateFrom(String key) {
@@ -938,37 +924,27 @@ class Sale {
     return Sale(
       id: doc.id,
 
-      goatIds: (data['goatIds'] as List?)
-          ?.map((e) => e.toString())
-          .toList() ??
+      goatIds:
+      (data['goatIds'] as List?)?.map((e) => e.toString()).toList() ??
           const [],
 
-      customerId:
-      (data['customerId'] ?? '').toString(),
+      customerId: (data['customerId'] ?? '').toString(),
 
-      customerName:
-      (data['customerName'] ?? '').toString(),
+      customerName: (data['customerName'] ?? '').toString(),
 
-      mobile:
-      (data['mobile'] ?? '').toString(),
+      mobile: (data['mobile'] ?? '').toString(),
 
-      address:
-      (data['address'] ?? '').toString(),
+      address: (data['address'] ?? '').toString(),
 
-      sellingPricePerKg:
-      numFrom('sellingPricePerKg'),
+      sellingPricePerKg: numFrom('sellingPricePerKg'),
 
-      sellingWeight:
-      numFrom('sellingWeight'),
+      sellingWeight: numFrom('sellingWeight'),
 
-      totalSaleAmount:
-      numFrom('totalSaleAmount'),
+      totalSaleAmount: numFrom('totalSaleAmount'),
 
-      deliveryType:
-      (data['deliveryType'] ?? '').toString(),
+      deliveryType: (data['deliveryType'] ?? '').toString(),
 
-      status:
-      (data['status'] ?? '').toString(),
+      status: (data['status'] ?? '').toString(),
 
       // Missing on records saved before fixed pricing -> per KG.
       pricingMode: data['pricingMode'] == pricingModeFixed
@@ -987,8 +963,7 @@ class Sale {
       holdingEndDate: dateFrom('holdingEndDate'),
       totalHoldingCharges: nullableNumFrom('totalHoldingCharges'),
       actualHoldingDays: nullableIntFrom('actualHoldingDays'),
-      finalAmountAfterHolding:
-      nullableNumFrom('finalAmountAfterHolding'),
+      finalAmountAfterHolding: nullableNumFrom('finalAmountAfterHolding'),
       deliveryCompletedAt: dateFrom('deliveryCompletedAt'),
 
       bookingPricePerKg: nullableNumFrom('bookingPricePerKg'),
@@ -1021,13 +996,19 @@ class Sale {
       farmHandoverQty: nullableIntFrom('farmHandoverQty') ?? 0,
       costPerGoatSnapshot: nullableNumFrom('costPerGoatSnapshot'),
 
-      payments: (data['payments'] as List?)
+      advanceReceipts: [
+        for (final r in (data['advanceReceipts'] as List?) ?? const [])
+          if (r is Map)
+            (
+            amount: (r['amount'] as num?)?.toDouble() ?? 0,
+            method: (r['method'] ?? '').toString(),
+            date: (r['date'] as Timestamp?)?.toDate(),
+            ),
+      ],
+      payments:
+      (data['payments'] as List?)
           ?.whereType<Map>()
-          .map(
-            (e) => SalePayment.fromMap(
-          Map<String, dynamic>.from(e),
-        ),
-      )
+          .map((e) => SalePayment.fromMap(Map<String, dynamic>.from(e)))
           .toList() ??
           const [],
     );
@@ -1072,27 +1053,15 @@ class Sale {
     putIfNotNull('holdingEndDate', holdingEndDate);
     putIfNotNull('totalHoldingCharges', totalHoldingCharges);
     putIfNotNull('actualHoldingDays', actualHoldingDays);
-    putIfNotNull(
-      'finalAmountAfterHolding',
-      finalAmountAfterHolding,
-    );
-    putIfNotNull(
-      'deliveryCompletedAt',
-      deliveryCompletedAt,
-    );
+    putIfNotNull('finalAmountAfterHolding', finalAmountAfterHolding);
+    putIfNotNull('deliveryCompletedAt', deliveryCompletedAt);
 
     putIfNotNull('bookingPricePerKg', bookingPricePerKg);
-    putIfNotNull(
-      'bookingAdvanceAmount',
-      bookingAdvanceAmount,
-    );
+    putIfNotNull('bookingAdvanceAmount', bookingAdvanceAmount);
     putIfNotNull('bookingWeight', bookingWeight);
     putIfNotNull('pickupWeight', pickupWeight);
     putIfNotNull('goatAmountAtPickup', goatAmountAtPickup);
-    putIfNotNull(
-      'finalPriceAfterPickup',
-      finalPriceAfterPickup,
-    );
+    putIfNotNull('finalPriceAfterPickup', finalPriceAfterPickup);
 
     putIfNotNull('transferDate', transferDate);
     putIfNotNull('palaiPackage', palaiPackage);

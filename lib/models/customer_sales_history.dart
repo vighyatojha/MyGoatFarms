@@ -184,10 +184,11 @@ class CustomerSaleLine {
   /// refund.
   double get overpaid {
     if (!countsInTotals) return 0;
-    final over = sale.billInitialPayment +
-        sale.billBalancePayments -
-        sale.billExcessAdjusted -
-        total;
+    final over =
+        sale.billInitialPayment +
+            sale.billBalancePayments -
+            sale.billExcessAdjusted -
+            total;
     return over > 0.009 ? Sale.roundMoney(over) : 0;
   }
 
@@ -196,13 +197,24 @@ class CustomerSaleLine {
   /// Every money movement on the sale, oldest first.
   List<SaleMoneyEvent> get moneyEvents {
     final method = (sale.paymentMethod ?? '').trim();
+    final later = sale.advanceReceipts;
+    // What was paid at the sale itself, without later booking payments.
+    final atSale = initialPayment - later.fold(0.0, (t, r) => t + r.amount);
     final events = <SaleMoneyEvent>[
-      if (initialPayment > 0)
+      if (atSale > 0.009)
         SaleMoneyEvent(
           date: date,
           label: initialPaymentLabel,
           method: method,
-          amount: initialPayment,
+          amount: Sale.roundMoney(atSale),
+          kind: MoneyEventKind.received,
+        ),
+      for (final r in later)
+        SaleMoneyEvent(
+          date: r.date,
+          label: 'Booking payment',
+          method: r.method.trim(),
+          amount: r.amount,
           kind: MoneyEventKind.received,
         ),
       for (final p in payments)
@@ -216,7 +228,9 @@ class CustomerSaleLine {
           method: p.method.trim(),
           amount: p.amount,
           kind: p.voided ? MoneyEventKind.voided : MoneyEventKind.received,
-          note: p.isPalaiSettlement ? 'Taken at Palai counter for this sale' : '',
+          note: p.isPalaiSettlement
+              ? 'Taken at Palai counter for this sale'
+              : '',
         ),
       if (excessAdjusted > 0)
         SaleMoneyEvent(
@@ -241,18 +255,21 @@ class CustomerSaleLine {
   SaleSettlement? estimate([DateTime? today]) {
     if (!isOpen) return null;
     if (sale.isWaitForDelivery) {
-      return WaitDeliverySale(sale: sale, goats: const <Goat>[])
-          .settlementAt(sale.bookingWeight ?? 0);
+      return WaitDeliverySale(
+        sale: sale,
+        goats: const <Goat>[],
+      ).settlementAt(sale.bookingWeight ?? 0);
     }
     if (sale.isBooking) {
-      return BookingDeliverySale(sale: sale, goats: const <Goat>[])
-          .settlementAt(today ?? DateTime.now());
+      return BookingDeliverySale(
+        sale: sale,
+        goats: const <Goat>[],
+      ).settlementAt(today ?? DateTime.now());
     }
     return null;
   }
 
-  double dueAtDelivery([DateTime? today]) =>
-      estimate(today)?.balanceDue ?? 0;
+  double dueAtDelivery([DateTime? today]) => estimate(today)?.balanceDue ?? 0;
 
   /// A per-KG Wait booking with no booking weight can't be estimated.
   bool get estimateNeedsWeight =>
@@ -431,13 +448,15 @@ class CustomerSalesHistory {
         }
       }
 
-      lines.add(CustomerSaleLine(
-        sale: sale,
-        goats: goatLines,
-        lots: lots,
-        financeDue: financeDue[sale.id],
-        creditKey: creditKeyOf[sale.id],
-      ));
+      lines.add(
+        CustomerSaleLine(
+          sale: sale,
+          goats: goatLines,
+          lots: lots,
+          financeDue: financeDue[sale.id],
+          creditKey: creditKeyOf[sale.id],
+        ),
+      );
     }
 
     lines.sort((a, b) {
@@ -472,33 +491,39 @@ class CustomerSalesHistory {
   List<CustomerSaleLine> get openHolding =>
       lines.where((l) => l.isOpen && l.sale.isBooking).toList();
 
-  /// Bills and money movements on delivered sales, newest first. Palai
+  /// Delivered bills and all money movements on sales, newest first. Palai
   /// bills and payments are never part of it.
   List<AccountHistoryEntry> get accountHistory {
     final entries = <AccountHistoryEntry>[];
-    for (final l in delivered) {
+    for (final l in lines) {
       if (l.priceNotTracked) continue;
-      entries.add(AccountHistoryEntry(
-        date: l.deliveredOn ?? l.date,
-        saleId: l.id,
-        title: 'Bill · ${l.id}',
-        detail: '${l.goatCount} goat${l.goatCount == 1 ? '' : 's'}'
-            '${l.lots.isEmpty ? '' : ' · ${l.lots.keys.join(', ')}'}',
-        amount: l.total,
-      ));
+      if (l.sale.isDelivered)
+        entries.add(
+          AccountHistoryEntry(
+            date: l.deliveredOn ?? l.date,
+            saleId: l.id,
+            title: 'Bill · ${l.id}',
+            detail:
+            '${l.goatCount} goat${l.goatCount == 1 ? '' : 's'}'
+                '${l.lots.isEmpty ? '' : ' · ${l.lots.keys.join(', ')}'}',
+            amount: l.total,
+          ),
+        );
       for (final e in l.moneyEvents) {
-        entries.add(AccountHistoryEntry(
-          date: e.date,
-          saleId: l.id,
-          title: e.label,
-          detail: [
-            l.id,
-            if (e.method.isNotEmpty) e.method,
-            if (e.note.isNotEmpty) e.note,
-          ].join(' · '),
-          amount: e.amount,
-          kind: e.kind,
-        ));
+        entries.add(
+          AccountHistoryEntry(
+            date: e.date,
+            saleId: l.id,
+            title: e.label,
+            detail: [
+              l.id,
+              if (e.method.isNotEmpty) e.method,
+              if (e.note.isNotEmpty) e.note,
+            ].join(' · '),
+            amount: e.amount,
+            kind: e.kind,
+          ),
+        );
       }
     }
     entries.sort((a, b) {
@@ -513,8 +538,13 @@ class CustomerSalesHistory {
   }
 
   /// Everything received on delivered sales (receipt figures).
-  double get totalReceived => Sale.roundMoney(
-      _delivered.fold(0.0, (s, l) => s + l.received));
+  double get totalReceived =>
+      Sale.roundMoney(_delivered.fold(0.0, (s, l) => s + l.received));
+
+  /// Everything received, including money on bookings not yet delivered.
+  double get ledgerReceived => Sale.roundMoney(
+    lines.where((l) => !l.priceNotTracked).fold(0.0, (s, l) => s + l.received),
+  );
 
   int get saleCount => lines.length;
   int get deliveredCount => lines.where((l) => l.sale.isDelivered).length;
