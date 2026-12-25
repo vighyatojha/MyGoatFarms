@@ -391,7 +391,6 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
       ),
       ('Stock', Icons.inventory_2_outlined, [
         _stockCard(lot),
-        LotWeightCard(farmId: widget.farmId, lot: lot),
       ]),
       (
       'Sales',
@@ -1590,6 +1589,20 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
   // ACTIONS
   // ---------------------------------------------------------------------
 
+  /// The lot weight card (history, Update weight, Remove last) as a sheet.
+  void _showLotWeight(TradingPurchase lot) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: LotWeightCard(farmId: widget.farmId, lot: lot),
+      ),
+    );
+  }
+
   Widget _actions(TradingPurchase lot) {
     // One permission per kind of action. The farm owner is unaffected (see
     // PartnerAccessService.allows); only an invited partner without the
@@ -1614,6 +1627,15 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
               : 'Edit details — lot cost is recalculated',
           enabled: lot.isLot && canManage && !lot.dealCancelled,
           onTap: () => _editLot(lot),
+        ),
+        _ActionButton(
+          icon: Icons.monitor_weight_outlined,
+          label: 'Update Lot Weight',
+          hint: lot.remainingQty > 0
+              ? 'Record a new weighing · see history'
+              : 'View weighing history',
+          enabled: true,
+          onTap: () => _showLotWeight(lot),
         ),
         _ActionButton(
           icon: Icons.inventory_2_outlined,
