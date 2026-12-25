@@ -21,7 +21,6 @@ import 'suppliers/goat_supplier_list_screen.dart';
 import 'goat_stock/goat_stock_list_screen.dart';
 import 'lots/legacy_conversion_sheet.dart';
 import 'lots/lot_management_screen.dart';
-import 'lots/lot_sales_list_screen.dart';
 import 'lots/lot_stock_screen.dart';
 import 'lots/receive_lot_screen.dart';
 import 'own_palai/own_palai_list_screen.dart';
@@ -29,6 +28,7 @@ import 'purchase_goats/complete_receiving_screen.dart';
 import 'purchase_goats/individual_goat_purchase_screen.dart';
 import 'purchase_goats/purchase_goats_wizard_screen.dart';
 import 'sell_from_lot/sell_from_lot_wizard_screen.dart';
+import 'sales_history_screen.dart';
 import 'sell_goat/sell_goat_wizard_screen.dart';
 
 /// Trading Dashboard.
@@ -362,7 +362,7 @@ class _TradingDashboardScreenState extends State<TradingDashboardScreen> {
   Future<void> _openLotSales() {
     final farmId = _farmId;
     if (farmId == null) return Future.value();
-    return _push(LotSalesListScreen(farmId: farmId));
+    return _push(SalesHistoryScreen(farmId: farmId));
   }
 
   /// One "Purchase" entry point, two kinds:
@@ -817,8 +817,8 @@ class _TradingDashboardScreenState extends State<TradingDashboardScreen> {
             _StripRow(
               icon: Icons.receipt_long_outlined,
               color: AppColors.warning,
-              title: 'Lot Sales',
-              subtitle: 'All sales made from purchase lots',
+              title: 'Sales History',
+              subtitle: 'Every goat sale, from stock and lots',
               onTap: _openLotSales,
               trailing: chevron(),
             ),

@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../app_theme.dart';
+import '../utils/farm_validators.dart';
 import '../services/firestore_service.dart';
 import '../services/auth_routing.dart';
 import '../services/google_auth_service.dart';
@@ -23,6 +24,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   final _farmNameController = TextEditingController();
   final _ownerNameController = TextEditingController();
+  final _addressController = TextEditingController();
   final _mobileController = TextEditingController();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -41,6 +43,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void dispose() {
     _farmNameController.dispose();
     _ownerNameController.dispose();
+    _addressController.dispose();
     _mobileController.dispose();
     _emailController.dispose();
     _passwordController.removeListener(_updateStrength);
@@ -129,8 +132,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     final firestore = FirestoreService.instance;
 
-    final farmName = _farmNameController.text.trim();
-    final ownerName = _ownerNameController.text.trim();
+    final farmName = FarmValidators.clean(_farmNameController.text);
+    final ownerName = FarmValidators.clean(_ownerNameController.text);
+    final address = FarmValidators.clean(_addressController.text);
     final mobileNumber = _mobileController.text.trim();
     final email = _emailController.text.trim().toLowerCase();
     final password = _passwordController.text;
@@ -165,6 +169,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ownerName: ownerName,
           mobileNumber: mobileNumber,
           email: email,
+          address: address,
         )
             .timeout(FirestoreService.timeout);
       } catch (_) {
@@ -203,6 +208,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ownerName: ownerName,
             mobileNumber: mobileNumber,
             email: email,
+            address: address,
           ),
         ),
       );
@@ -317,23 +323,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               hint: 'e.g. Green Valley Goat Dairy',
               icon: Icons.storefront_outlined,
               controller: _farmNameController,
-              validator: (value) {
-                final v = value?.trim() ?? '';
-
-                if (v.isEmpty) {
-                  return 'Enter your farm name';
-                }
-
-                if (v.length < 2) {
-                  return 'Farm name is too short';
-                }
-
-                if (v.length > 50) {
-                  return 'Farm name must be under 50 characters';
-                }
-
-                return null;
-              },
+              validator: FarmValidators.farmName,
             ),
             AuthField(
               capitalization: TextCapitalization.words,
@@ -342,27 +332,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               icon: Icons.person_outline,
               controller: _ownerNameController,
               autofill: AutofillHints.name,
-              validator: (value) {
-                final v = value?.trim() ?? '';
-
-                if (v.isEmpty) {
-                  return 'Enter owner name';
-                }
-
-                if (v.length < 2) {
-                  return 'Enter a valid owner name';
-                }
-
-                if (v.length > 50) {
-                  return 'Owner name must be under 50 characters';
-                }
-
-                if (!RegExp(r"^[a-zA-Z .'-]+$").hasMatch(v)) {
-                  return 'Use letters only';
-                }
-
-                return null;
-              },
+              validator: FarmValidators.ownerName,
             ),
             AuthField(
               maxLength: 10,
@@ -373,23 +343,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
               autofill: AutofillHints.telephoneNumberNational,
               digitsOnly: true,
               keyboard: TextInputType.phone,
-              validator: (value) {
-                final v = value?.trim() ?? '';
-
-                if (v.isEmpty) {
-                  return 'Enter mobile number';
-                }
-
-                if (!RegExp(r'^[0-9]{10}$').hasMatch(v)) {
-                  return 'Enter a valid 10-digit number';
-                }
-
-                if (RegExp(r'^(\d)\1{9}$').hasMatch(v)) {
-                  return 'Enter a valid mobile number';
-                }
-
-                return null;
-              },
+              validator: FarmValidators.mobile,
+            ),
+            AuthField(
+              capitalization: TextCapitalization.words,
+              label: 'Farm address',
+              hint: 'Village / area, city, state, PIN code',
+              icon: Icons.location_on_outlined,
+              controller: _addressController,
+              autofill: AutofillHints.fullStreetAddress,
+              keyboard: TextInputType.streetAddress,
+              maxLength: FarmValidators.addressMax,
+              validator: FarmValidators.address,
             ),
             AuthField(
               label: 'Email address',
@@ -551,6 +516,7 @@ class EmailVerificationScreen extends StatefulWidget {
   final String ownerName;
   final String mobileNumber;
   final String email;
+  final String address;
 
   const EmailVerificationScreen({
     super.key,
@@ -559,6 +525,7 @@ class EmailVerificationScreen extends StatefulWidget {
     required this.ownerName,
     required this.mobileNumber,
     required this.email,
+    this.address = '',
   });
 
   @override
@@ -643,6 +610,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                 ownerName: widget.ownerName,
                 mobileNumber: widget.mobileNumber,
                 email: widget.email,
+                address: widget.address,
               )
                   .timeout(FirestoreService.timeout);
 

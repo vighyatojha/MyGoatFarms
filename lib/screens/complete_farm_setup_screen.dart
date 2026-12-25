@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseException;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_theme.dart';
 import '../services/firestore_service.dart';
+import '../utils/farm_validators.dart';
 import 'farm_approval_pending_screen.dart';
 import 'login_screen.dart';
 
@@ -25,6 +27,7 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
   final _farmName = TextEditingController();
   final _ownerName = TextEditingController();
   final _mobile = TextEditingController();
+  final _address = TextEditingController();
   bool _saving = false;
 
   @override
@@ -38,6 +41,7 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
     _farmName.dispose();
     _ownerName.dispose();
     _mobile.dispose();
+    _address.dispose();
     super.dispose();
   }
 
@@ -59,8 +63,9 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
       farm ??= await fs
           .createFarm(
         authUid: user.uid,
-        farmName: _farmName.text.trim(),
-        ownerName: _ownerName.text.trim(),
+        farmName: FarmValidators.clean(_farmName.text),
+        ownerName: FarmValidators.clean(_ownerName.text),
+        address: FarmValidators.clean(_address.text),
         mobileNumber: _mobile.text.trim(),
         email: (user.email ?? '').toLowerCase(),
       )
@@ -106,6 +111,7 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
           padding: const EdgeInsets.all(24),
           child: Form(
             key: _formKey,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -124,29 +130,43 @@ class _CompleteFarmSetupScreenState extends State<CompleteFarmSetupScreen> {
                 TextFormField(
                   controller: _farmName,
                   decoration: const InputDecoration(labelText: 'Farm name'),
-                  validator: (v) =>
-                  (v ?? '').trim().isEmpty ? 'Enter farm name' : null,
+                  textCapitalization: TextCapitalization.words,
+                  validator: FarmValidators.farmName,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _ownerName,
                   decoration: const InputDecoration(labelText: 'Owner name'),
-                  validator: (v) =>
-                  (v ?? '').trim().isEmpty ? 'Enter owner name' : null,
+                  textCapitalization: TextCapitalization.words,
+                  validator: FarmValidators.ownerName,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _mobile,
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(labelText: 'Mobile number'),
-                  validator: (v) {
-                    final t = (v ?? '').trim();
-                    if (t.isEmpty) return 'Enter mobile number';
-                    if (!RegExp(r'^[0-9]{10}$').hasMatch(t)) {
-                      return 'Enter a valid 10-digit mobile number';
-                    }
-                    return null;
-                  },
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(10),
+                  ],
+                  validator: FarmValidators.mobile,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _address,
+                  keyboardType: TextInputType.streetAddress,
+                  textCapitalization: TextCapitalization.words,
+                  minLines: 2,
+                  maxLines: 3,
+                  inputFormatters: [
+                    LengthLimitingTextInputFormatter(
+                        FarmValidators.addressMax),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Farm address',
+                    hintText: 'Village / area, city, state, PIN code',
+                  ),
+                  validator: FarmValidators.address,
                 ),
                 const SizedBox(height: 24),
                 ElevatedButton(

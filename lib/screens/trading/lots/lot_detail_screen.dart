@@ -21,6 +21,7 @@ import 'cancel_lot_deal_screen.dart';
 import 'edit_lot_screen.dart';
 import '../sell_from_lot/sell_from_lot_wizard_screen.dart';
 import 'lot_sales_cards.dart';
+import 'lot_weight_card.dart';
 import 'lot_widgets.dart';
 import 'receive_lot_screen.dart';
 import 'record_lot_death_sheet.dart';
@@ -388,7 +389,10 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
           ),
       ],
       ),
-      ('Stock', Icons.inventory_2_outlined, [_stockCard(lot)]),
+      ('Stock', Icons.inventory_2_outlined, [
+        _stockCard(lot),
+        LotWeightCard(farmId: widget.farmId, lot: lot),
+      ]),
       (
       'Sales',
       Icons.sell_outlined,
