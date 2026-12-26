@@ -714,6 +714,27 @@ class _LotDetailScreenState extends State<LotDetailScreen> {
             ),
           ],
 
+          // Weight
+          if (lot.totalGoats > 0 && lot.totalWeightAtPurchase > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Purchase weight: ${lot.totalWeightAtPurchase.toStringAsFixed(1)} kg'
+                  '  •  ${(lot.totalWeightAtPurchase / lot.totalGoats).toStringAsFixed(1)} kg per goat',
+              style: AppTheme.body(
+                  size: 12, color: AppColors.textDark, weight: FontWeight.w600),
+            ),
+          ],
+          if (lot.lastWeighedGoats > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Latest weighing: ${lot.lastWeighedTotal.toStringAsFixed(1)} kg'
+                  ' (${lot.lastWeighedGoats} goats)'
+                  '  •  ${(lot.lastWeighedTotal / lot.lastWeighedGoats).toStringAsFixed(1)} kg per goat',
+              style: AppTheme.body(
+                  size: 12, color: AppColors.darkGreen, weight: FontWeight.w600),
+            ),
+          ],
+
           const SizedBox(height: 12),
           Container(height: 1, color: AppColors.divider.withValues(alpha: 0.7)),
           const SizedBox(height: 11),

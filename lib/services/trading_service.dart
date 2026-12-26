@@ -17,6 +17,7 @@ import '../models/trading_purchase_model.dart';
 import '../models/trading_summary_model.dart';
 import 'firestore_service.dart';
 import 'activity_logger.dart';
+import 'customer_account_service.dart';
 import 'finance_service.dart';
 
 /// Handles the Trading module:
@@ -157,11 +158,46 @@ class TradingService {
   Stream<TradingSummary> dashboardSummaryStream(
       String farmId,
       ) {
-    return _summaryDoc(farmId)
-        .snapshots()
-        .map(
-          (doc) => TradingSummary.fromDoc(doc),
-    );
+    // Booking and Wait on Delivery are counted live, from the same data as
+    // the screens they open. The saved counters can drift, so they are only
+    // used if the live data cannot be read.
+    return Stream<TradingSummary>.multi((controller) {
+      TradingSummary? saved;
+      int? booking;
+      int? wait;
+      var liveFailed = false;
+
+      void emit() {
+        final s = saved;
+        if (s == null) return;
+        if (booking != null && wait != null) {
+          controller.add(s.withOpenCounts(booking!, wait!));
+        } else if (liveFailed) {
+          controller.add(s);
+        }
+      }
+
+      final docSub = _summaryDoc(farmId).snapshots().listen((doc) {
+        saved = TradingSummary.fromDoc(doc);
+        emit();
+      }, onError: controller.addError);
+
+      final bookSub =
+      CustomerAccountService.instance.bookStream(farmId).listen((book) {
+        booking = book.accounts.fold<int>(0, (t, a) => t + a.holdingGoats);
+        wait = book.accounts.fold<int>(0, (t, a) => t + a.waitGoats);
+        emit();
+      }, onError: (Object _) {
+        booking = wait = null;
+        liveFailed = true;
+        emit();
+      });
+
+      controller.onCancel = () async {
+        await docSub.cancel();
+        await bookSub.cancel();
+      };
+    });
   }
 
   // -----------------------------------------------------------------------

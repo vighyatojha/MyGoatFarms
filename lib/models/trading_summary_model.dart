@@ -39,6 +39,17 @@ class TradingSummary {
 
   static const TradingSummary empty = TradingSummary();
 
+  TradingSummary withOpenCounts(int booking, int waitOnDelivery) =>
+      TradingSummary(
+        totalStock: totalStock,
+        wholesalePurchased: wholesalePurchased,
+        totalSold: totalSold,
+        totalProfit: totalProfit,
+        pendingRegistrations: pendingRegistrations,
+        booking: booking,
+        waitOnDelivery: waitOnDelivery,
+      );
+
   factory TradingSummary.fromDoc(
       DocumentSnapshot<Map<String, dynamic>> doc,
       ) {

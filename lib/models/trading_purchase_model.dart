@@ -103,6 +103,17 @@ class TradingPurchase {
 
   final int totalGoats;
   final double totalWeightAtPurchase;
+
+  /// Latest "Update Lot Weight" entry; zero goats when never weighed.
+  static double _lastWeighing(Object? history, String key) {
+    if (history is! List || history.isEmpty) return 0;
+    final last = history.last;
+    final value = last is Map ? last[key] : null;
+    return value is num ? value.toDouble() : 0;
+  }
+
+  final double lastWeighedTotal;
+  final int lastWeighedGoats;
   final double pricePerKg;
   final double purchaseAmount;
 
@@ -268,6 +279,8 @@ class TradingPurchase {
 
     required this.totalGoats,
     required this.totalWeightAtPurchase,
+    this.lastWeighedTotal = 0,
+    this.lastWeighedGoats = 0,
     required this.pricePerKg,
     required this.purchaseAmount,
     this.pricingMode = pricingModePerKg,
@@ -613,6 +626,8 @@ class TradingPurchase {
 
       totalGoats: intFrom('totalGoats'),
       totalWeightAtPurchase: numFrom('totalWeightAtPurchase'),
+      lastWeighedTotal: _lastWeighing(data['weightHistory'], 'totalWeight'),
+      lastWeighedGoats: _lastWeighing(data['weightHistory'], 'goats').toInt(),
       pricePerKg: numFrom('pricePerKg'),
       purchaseAmount: numFrom('purchaseAmount'),
 
