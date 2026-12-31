@@ -6,6 +6,7 @@ import '../../../models/sale_model.dart';
 import '../../../services/firestore_service.dart';
 import '../../../services/trading_service.dart';
 import '../../../widgets/fast_route.dart';
+import '../../../widgets/sale_actions.dart';
 import '../sale_receipt_screen.dart';
 
 /// Every sale made straight out of a Purchase Lot.
@@ -329,6 +330,14 @@ class _LotSalesListScreenState extends State<LotSalesListScreen> {
                       ),
                     ),
                   ),
+                  // Edit, cancel or delete without opening the receipt.
+                  // The list is live, so it refreshes by itself.
+                  if (sale.status != Sale.statusTransferredToPalai)
+                    SaleActionsMenu(
+                      farmId: widget.farmId,
+                      sale: sale,
+                      onResult: (_) {},
+                    ),
                 ],
               ),
               const SizedBox(height: 6),

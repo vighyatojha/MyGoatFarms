@@ -315,7 +315,11 @@ Future<SaleActionResult> showDeleteSaleDialog(
   final reasonText = reason.text;
   reason.dispose();
 
-  if (ok != true) return SaleActionResult.none;
+  if (ok != true || !context.mounted) return SaleActionResult.none;
+
+  // Taken before the delete: the list row that opened this menu can
+  // disappear while the sale is being removed.
+  final messenger = ScaffoldMessenger.of(context);
 
   try {
     await service.deleteSale(
@@ -324,10 +328,12 @@ Future<SaleActionResult> showDeleteSaleDialog(
       reason: reasonText,
     );
 
-    _snack(context, 'Sale deleted.');
+    messenger.showSnackBar(const SnackBar(content: Text('Sale deleted.')));
     return SaleActionResult.deleted;
   } catch (e) {
-    _snack(context, _clean(e), error: true);
+    messenger.showSnackBar(
+      SnackBar(content: Text(_clean(e)), backgroundColor: AppColors.error),
+    );
     return SaleActionResult.none;
   }
 }
