@@ -126,9 +126,19 @@ class _CustomerLedgerDetailScreenState extends State<CustomerLedgerDetailScreen>
     if (_sharing) return;
     setState(() => _sharing = true);
     try {
+      // Read at share time so the PDF has the latest goat details.
+      final farmId = _farmId;
+      final goats = farmId == null
+          ? <PalaiGoat>[]
+          : await FirestoreService.instance
+          .goatsForCustomerStream(farmId, _customer.id)
+          .first
+          .timeout(const Duration(seconds: 15));
+
       await CustomerLedgerPdfService.instance.share(
         customer: _customer,
         entries: _entries,
+        goats: goats,
         farm: _farm,
       );
     } catch (e) {

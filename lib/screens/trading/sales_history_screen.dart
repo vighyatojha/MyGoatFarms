@@ -205,7 +205,6 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                       setState(() => _query = v.trim().toLowerCase()),
                 ),
               ),
-              _summary(found),
               _filters(found.length, openCount),
               Expanded(
                 child: visible.isEmpty
@@ -232,47 +231,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   }
 
   // -------------------------------------------------------------------------
-  // SUMMARY + FILTERS
+  // FILTERS
   // -------------------------------------------------------------------------
-
-  Widget _summary(List<Sale> all) {
-    final done = all.where((s) => !_isOpen(s)).toList();
-
-    final goats = done.fold<int>(0, (sum, s) => sum + s.goatCount);
-    final revenue = done.fold<double>(0, (sum, s) => sum + _amount(s));
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.cardWhite,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.divider),
-      ),
-      child: Row(
-        children: [
-          Expanded(child: _stat('Completed sales', '${done.length}')),
-          Expanded(child: _stat('Goats sold', '$goats')),
-          Expanded(child: _stat('Sale amount', _money.format(revenue))),
-        ],
-      ),
-    );
-  }
-
-  Widget _stat(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: AppTheme.body(size: 10.5)),
-        const SizedBox(height: 3),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(value, style: AppTheme.heading(size: 15)),
-        ),
-      ],
-    );
-  }
 
   Widget _filters(int total, int open) {
     Widget chip(_Filter value, String label) {
@@ -287,7 +247,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: Row(
         children: [
           chip(_Filter.all, 'All ($total)'),

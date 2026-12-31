@@ -33,6 +33,7 @@ class CustomerLedgerPdfService {
   Future<Uint8List> generatePdf({
     required PalaiCustomer customer,
     required List<CustomerLedgerEntry> entries,
+    List<PalaiGoat> goats = const [],
     FarmModel? farm,
   }) async {
     // Same Unicode-aware font as the other PDF services — required for
@@ -75,6 +76,13 @@ class CustomerLedgerPdfService {
           _buildBalanceSummary(customer),
           pw.SizedBox(height: 18),
           pw.Text(
+            'Goat Details (${goats.length})',
+            style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 8),
+          _buildGoatTable(goats),
+          pw.SizedBox(height: 18),
+          pw.Text(
             'Ledger History',
             style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
           ),
@@ -94,9 +102,15 @@ class CustomerLedgerPdfService {
   Future<void> share({
     required PalaiCustomer customer,
     required List<CustomerLedgerEntry> entries,
+    List<PalaiGoat> goats = const [],
     FarmModel? farm,
   }) async {
-    final bytes = await generatePdf(customer: customer, entries: entries, farm: farm);
+    final bytes = await generatePdf(
+      customer: customer,
+      entries: entries,
+      goats: goats,
+      farm: farm,
+    );
     await Printing.sharePdf(bytes: bytes, filename: _safeFileName(customer));
   }
 
@@ -232,6 +246,75 @@ class CustomerLedgerPdfService {
           pw.Text(_currency(value), style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: color)),
         ],
       ),
+    );
+  }
+
+  // ===========================================================================
+  // GOAT TABLE
+  // ===========================================================================
+
+  pw.Widget _buildGoatTable(List<PalaiGoat> goats) {
+    if (goats.isEmpty) {
+      return pw.Text('No goats on record.', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600));
+    }
+
+    final headerStyle = pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.white);
+    const cellStyle = pw.TextStyle(fontSize: 8);
+    const right = pw.TextAlign.right;
+
+    return pw.Table(
+      border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+      columnWidths: const {
+        0: pw.FlexColumnWidth(1.8), // tag / name
+        1: pw.FlexColumnWidth(1.8), // breed / gender
+        2: pw.FlexColumnWidth(1.5), // arrived
+        3: pw.FlexColumnWidth(1.5), // left
+        4: pw.FlexColumnWidth(0.8), // days
+        5: pw.FlexColumnWidth(1.2), // weight
+        6: pw.FlexColumnWidth(1.4), // price
+        7: pw.FlexColumnWidth(1.3), // status
+      },
+      children: [
+        pw.TableRow(
+          repeat: true,
+          decoration: const pw.BoxDecoration(color: PdfColors.green700),
+          children: [
+            _tableHeaderCell('Tag / Name', headerStyle),
+            _tableHeaderCell('Breed', headerStyle),
+            _tableHeaderCell('Arrived', headerStyle),
+            _tableHeaderCell('Left', headerStyle),
+            _tableHeaderCell('Days', headerStyle, align: right),
+            _tableHeaderCell('Weight (kg)', headerStyle, align: right),
+            _tableHeaderCell('Price (₹)', headerStyle, align: right),
+            _tableHeaderCell('Status', headerStyle),
+          ],
+        ),
+        for (final goat in goats) _goatRow(goat, cellStyle),
+      ],
+    );
+  }
+
+  pw.TableRow _goatRow(PalaiGoat goat, pw.TextStyle style) {
+    const right = pw.TextAlign.right;
+    final tag = goat.tagNumber.trim().isNotEmpty ? goat.tagNumber.trim() : goat.goatCode.trim();
+    final label = [tag, goat.name.trim()].where((v) => v.isNotEmpty).join('\n');
+    final breed = [goat.breed.trim(), goat.gender.trim()].where((v) => v.isNotEmpty).join('\n');
+    final left = goat.checkOutDate ?? goat.deathDate;
+    final gone = goat.isDead || goat.isCheckedOut;
+    final weight = goat.currentWeight ?? goat.weightAtCheckIn;
+
+    return pw.TableRow(
+      children: [
+        _tableCell(label.isEmpty ? '-' : label, style),
+        _tableCell(breed.isEmpty ? '-' : breed, style),
+        _tableCell(_formatDate(goat.billingStartDate), style),
+        _tableCell(left == null ? '-' : _formatDate(left), style),
+        // A goat that left without a saved date would otherwise count up to today.
+        _tableCell(gone && left == null ? '-' : '${goat.daysAtFarm}', style, align: right),
+        _tableCell(weight > 0 ? weight.toStringAsFixed(1) : '-', style, align: right),
+        _tableCell(goat.pricing > 0 ? _currency(goat.pricing) : '-', style, align: right),
+        _tableCell(goat.isDead ? 'Died' : (goat.isCheckedOut ? 'Checked out' : 'In farm'), style),
+      ],
     );
   }
 
