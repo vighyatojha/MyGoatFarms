@@ -327,6 +327,101 @@ Future<void> shareCustomerLedger(
     );
   }
 
+  // Goats sold: one row per sale (h.lines holds each sale once), oldest
+  // first, including bookings still waiting for delivery.
+  final sales = h.lines.reversed.toList();
+  final goatTotal = sales.fold(0, (t, l) => t + l.goatCount);
+
+  String statusOf(CustomerSaleLine l) => switch (l.stage) {
+    SaleStage.delivered => 'Delivered',
+    SaleStage.waiting => 'Wait on Delivery',
+    SaleStage.onHold => 'Booking & Holding',
+    SaleStage.transferredToPalai => 'Moved to Palai',
+  };
+
+  final statusCounts = <String, int>{};
+  for (final l in sales) {
+    statusCounts.update(
+      statusOf(l),
+          (n) => n + l.goatCount,
+      ifAbsent: () => l.goatCount,
+    );
+  }
+
+  String goatsOf(CustomerSaleLine l) {
+    if (l.sale.isLotSale) return l.lots.keys.join(', ');
+    return l.goats
+        .map((g) {
+      final info = [g.breed, g.gender].where((v) => v.isNotEmpty).join(', ');
+      return info.isEmpty ? g.tag : '${g.tag} ($info)';
+    })
+        .join('\n');
+  }
+
+  pw.TableRow saleRow(int i, CustomerSaleLine l) {
+    // Open bookings are not billed yet, so their figures are estimates.
+    var bill = '-';
+    var due = '-';
+    if (l.priceNotTracked) {
+      bill = 'Not recorded';
+    } else if (!l.isOpen) {
+      bill = money.format(l.total);
+      due = money.format(l.balance);
+    } else if (l.estimateNeedsWeight) {
+      bill = 'At pickup';
+      due = 'At pickup';
+    } else {
+      final estimate = l.estimate(now);
+      if (estimate != null) {
+        bill = '${money.format(estimate.payable)}\n(estimate)';
+        due = '${money.format(estimate.balanceDue)}\n(estimate)';
+      }
+    }
+
+    return pw.TableRow(
+      decoration: pw.BoxDecoration(
+        color: i.isOdd ? const PdfColor.fromInt(0xFFF4F9F5) : PdfColors.white,
+        border: const pw.Border(bottom: pw.BorderSide(color: _line)),
+      ),
+      children: [
+        cell(
+          pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(l.id, style: _t(9, bold: true)),
+              pw.Text(
+                l.date == null ? '-' : day.format(l.date!),
+                style: _t(7.5, color: _grey),
+              ),
+            ],
+          ),
+        ),
+        cell(
+          pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                '${l.goatCount} goat${l.goatCount == 1 ? '' : 's'}',
+                style: _t(9, bold: true),
+              ),
+              pw.Text(goatsOf(l), style: _t(7.5, color: _grey)),
+            ],
+          ),
+        ),
+        cell(pw.Text(statusOf(l), style: _t(8.5))),
+        cell(pw.Text(bill, style: _t(8.5)), right: true),
+        cell(
+          pw.Text(
+            l.priceNotTracked ? '-' : money.format(l.received),
+            style: _t(8.5),
+          ),
+          right: true,
+        ),
+        cell(pw.Text(due, style: _t(8.5, bold: true)), right: true),
+      ],
+    );
+  }
+
   const widths = {
     0: pw.FlexColumnWidth(1.5),
     1: pw.FlexColumnWidth(2.2),
@@ -388,6 +483,56 @@ Future<void> shareCustomerLedger(
             ),
           ],
         ),
+        if (sales.isNotEmpty) ...[
+          pw.SizedBox(height: 16),
+          pw.Row(
+            children: [
+              pw.Text('Goats Sold', style: _t(11, bold: true)),
+              pw.SizedBox(width: 8),
+              _chip('$goatTotal Goat${goatTotal == 1 ? '' : 's'}', fill: _tint),
+            ],
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+            statusCounts.entries.map((e) => '${e.key}: ${e.value}').join('   |   '),
+            style: _t(8.5, color: _grey),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Table(
+            columnWidths: const {
+              0: pw.FlexColumnWidth(1.5),
+              1: pw.FlexColumnWidth(2.2),
+              2: pw.FlexColumnWidth(1.5),
+              3: pw.FlexColumnWidth(1.7),
+              4: pw.FlexColumnWidth(1.6),
+              5: pw.FlexColumnWidth(1.6),
+            },
+            children: [
+              pw.TableRow(
+                repeat: true,
+                decoration: const pw.BoxDecoration(color: _green),
+                children: [
+                  for (final (i, title) in [
+                    'Sale',
+                    'Goats',
+                    'Status',
+                    'Bill',
+                    'Received',
+                    'Due',
+                  ].indexed)
+                    cell(
+                      pw.Text(
+                        title,
+                        style: _t(9, color: PdfColors.white, bold: true),
+                      ),
+                      right: i > 2,
+                    ),
+                ],
+              ),
+              for (final (i, l) in sales.indexed) saleRow(i, l),
+            ],
+          ),
+        ],
         pw.SizedBox(height: 16),
         pw.Row(
           children: [
